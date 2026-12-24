@@ -75,6 +75,10 @@ export interface RoundMiner {
   uid?: number;
   /** The gains its pay rests on: the last seven rounds, oldest first, this one included. */
   gains?: (number | null)[];
+  /** How many miners handed in nearly the same paths and split the payment for this round, itself included. */
+  crowd?: number;
+  /** The same for each of `gains`. */
+  crowds?: number[];
   /** Why its file didn't count. */
   note?: string | null;
 }
@@ -142,6 +146,8 @@ export interface MinerCard {
   share: number;
   /** Gain over the free model per round, oldest first. Null for a missed round. */
   gains: (number | null)[];
+  /** How many near-copies split the payment for its last round, itself included. */
+  crowd?: number;
   sample: { fans?: Fan[]; paths?: Paths; promised: number | null } | null;
   uid?: number | null;
   /** Run by Newel's own team. */
@@ -207,8 +213,10 @@ export interface PlanBoat extends Boat {
 export interface Plan {
   role: string;
   approved: Iso;
-  /** The answer it was approved on, by position in the incident's list. */
+  /** The answer it was approved on, by position in the incident's list. -1 when the newest question had none. */
   answer: number;
+  /** How many sightings there were. Later ones are not part of the plan. */
+  sightings?: number;
   boats: PlanBoat[];
 }
 
