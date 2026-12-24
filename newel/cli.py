@@ -13,7 +13,7 @@ import re
 import sys
 from pathlib import Path
 
-SITE = "http://127.0.0.1:8787"
+SITE = "https://newel.historiah.workers.dev"
 
 
 def settings():
