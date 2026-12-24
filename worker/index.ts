@@ -1,5 +1,5 @@
 import example from '../shared/example.json';
-import { basis, earlierIsUsable, placeIsValid, sightingProblem } from '../shared/incident';
+import { basis, earlierIsUsable, MAX_AGE_H, placeIsValid, sightingProblem, tooFarApart } from '../shared/incident';
 import type { Answer, Incident, Plan, PlanBoat, Sighting, Status } from '../shared/types';
 import { caller, Refused, hex } from './auth';
 import type { Env } from './env';
@@ -7,7 +7,7 @@ import type { Env } from './env';
 /** The drop box: takes signed files, serves the record, and passes incidents to the miners and answers back. */
 const MAX_FILE = 1_000_000;
 const MAX_FORECAST = 60_000;
-const MAX_PER_DAY = 200;
+const MAX_PER_DAY = 400; // sightings, because each new one is a new question to the ocean model
 const MAX_PER_MINUTE = 5;
 const MAX_SIGHTINGS = 8;
 const OFFLINE_AFTER_MS = 60_000;
@@ -70,9 +70,12 @@ interface IncidentRow {
 const number = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : NaN);
 const words = (v: unknown, max: number) => (typeof v === 'string' ? v.trim().slice(0, max) : '');
 
+const TOO_FAR = 'nothing drifts that far in that time';
+
 function sighting(v: unknown): Sighting {
   const s = (v ?? {}) as Partial<Sighting>;
-  return { lat: number(s.lat), lon: number(s.lon), at: words(s.at, 30) };
+  const at = Date.parse(words(s.at, 30)); // saved in one form only: other programs read fewer of them than this one does
+  return { lat: number(s.lat), lon: number(s.lon), at: Number.isNaN(at) ? '' : minute(at) };
 }
 
 function zoneOf(v: unknown): string {
@@ -115,6 +118,7 @@ async function createIncident(request: Request, env: Env, now: number) {
   const other = given.find((s) => s !== newest);
   if (other && (!earlierIsUsable(newest, other) || !(Math.abs(other.lat) <= 90 && Math.abs(other.lon) <= 180)))
     throw new Refused(400, 'sighting: the earlier one must be 6 to 24 hours older');
+  if (other && tooFarApart(newest, other)) throw new Refused(400, `sighting: ${TOO_FAR}`);
   if (!placeIsValid(to)) throw new Refused(400, 'place: not a position');
 
   const who = await admit(request, env, now);
@@ -128,16 +132,21 @@ async function createIncident(request: Request, env: Env, now: number) {
   return json({ id }, 201);
 }
 
-/** Open-Meteo's daily limit is shared by everyone, so incidents are limited per visitor and per day. */
+/** Open-Meteo's daily limit is shared by everyone, the daily rounds included, so questions are limited too. */
+async function admitToday(env: Env, now: number) {
+  const asked = await env.DB.prepare('SELECT sum(json_array_length(sightings)) AS day FROM incidents WHERE asked > ?')
+    .bind(iso(now - 86_400_000))
+    .first<{ day: number | null }>();
+  if ((asked?.day ?? 0) >= MAX_PER_DAY) throw new Refused(429, 'too many questions today');
+}
+
 async function admit(request: Request, env: Env, now: number): Promise<string> {
   const who = await visitor(request, env, now);
-  const count = await env.DB.prepare(
-    'SELECT count(*) AS day, sum(created > ?2 AND visitor = ?3) AS recent FROM incidents WHERE created > ?1',
-  )
-    .bind(iso(now - 86_400_000), iso(now - 60_000), who)
-    .first<{ day: number; recent: number | null }>();
-  if ((count?.recent ?? 0) >= MAX_PER_MINUTE) throw new Refused(429, 'too many incidents in a minute');
-  if ((count?.day ?? 0) >= MAX_PER_DAY) throw new Refused(429, 'too many incidents today');
+  const made = await env.DB.prepare('SELECT count(*) AS recent FROM incidents WHERE created > ?1 AND visitor = ?2')
+    .bind(iso(now - 60_000), who)
+    .first<{ recent: number }>();
+  if ((made?.recent ?? 0) >= MAX_PER_MINUTE) throw new Refused(429, 'too many incidents in a minute');
+  await admitToday(env, now);
   return who;
 }
 
@@ -213,6 +222,8 @@ async function addSighting(request: Request, env: Env, id: string, now: number) 
   } else if (!earlierIsUsable(newest, added) || !(Math.abs(added.lat) <= 90 && Math.abs(added.lon) <= 180)) {
     throw new Refused(400, 'sighting: an earlier one must be 6 to 24 hours older');
   }
+  if (list.some((s) => tooFarApart(s, added))) throw new Refused(400, `sighting: ${TOO_FAR}`);
+  await admitToday(env, now);
   const done = await env.DB.prepare(
     'UPDATE incidents SET sightings = ?2, asked = ?3, open = 1 WHERE id = ?1 AND sightings = ?4',
   )
@@ -256,14 +267,17 @@ async function approve(request: Request, env: Env, id: string, now: number) {
   return json(plan, 201);
 }
 
-/** What waits for an answer. A miner gets the questions, the validator also gets the miners' paths. */
+/** What waits for an answer, the newest first, so that nobody waits behind a question that can't be answered. A miner
+ * gets the questions, the validator also gets the miners' paths. */
 async function work(request: Request, env: Env, now: number) {
   const by = await caller(request, new Uint8Array(), env.NEWEL_VALIDATOR_HOTKEY, now);
   const boss = by.hotkey === env.NEWEL_VALIDATOR_HOTKEY;
   if (!boss) await registered(env, by.hotkey);
-  const open = await env.DB.prepare('SELECT id, asked, sightings, place FROM incidents WHERE open = 1 LIMIT 20').all<
-    Pick<IncidentRow, 'id' | 'asked' | 'sightings' | 'place'>
-  >();
+  const open = await env.DB.prepare(
+    'SELECT id, asked, sightings, place FROM incidents WHERE open = 1 AND asked > ? ORDER BY asked DESC LIMIT 20',
+  )
+    .bind(iso(now - MAX_AGE_H * 3600_000))
+    .all<Pick<IncidentRow, 'id' | 'asked' | 'sightings' | 'place'>>();
   const incidents = open.results.map((r) => ({
     id: r.id,
     asked: r.asked,
@@ -274,9 +288,10 @@ async function work(request: Request, env: Env, now: number) {
   if (boss) {
     if (incidents.length) {
       const sent = await env.DB.prepare(
-        `SELECT incident, question, hotkey, paths FROM forecasts
-         WHERE incident IN (SELECT id FROM incidents WHERE open = 1 LIMIT 20)`,
-      ).all<{ incident: string; question: number; hotkey: string; paths: string }>();
+        'SELECT incident, question, hotkey, paths FROM forecasts WHERE incident IN (SELECT value FROM json_each(?))',
+      )
+        .bind(JSON.stringify(incidents.map((i) => i.id)))
+        .all<{ incident: string; question: number; hotkey: string; paths: string }>();
       for (const f of sent.results) {
         const at = incidents.find((i) => i.id === f.incident);
         if (at?.sightings.length === f.question) at.forecasts.push({ hotkey: f.hotkey, paths: JSON.parse(f.paths) });

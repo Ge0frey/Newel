@@ -22,7 +22,7 @@ Newel is a prototype and not for real emergencies. It is tested on buoys, not co
 | Criterion | What we built | Where to look |
 |---|---|---|
 | Incentive mechanism design | One forecast earns two scores, both counted as the gain over a free ocean model. Files are time-locked, so nobody can copy. Seven cheats are tested, from always answering zero to a hundred lucky copies, and none earns as much as honest work. Ten plain copies of one model together earn what one would | `newel/score.py`, `newel/sealed.py`, `tests/test_scoring.py`, `tests/test_rounds.py` |
-| Technical execution | A validator and four miners run on testnet, and anyone can redo their work with one command | `newel/rounds.py`, `newel/rescore.py`, `worker/index.ts` |
+| Technical execution | A validator and four miners run on testnet with nobody watching: one failure never holds up the rest, and a program that hangs is started again. Anyone can redo their work with one command | `newel/rounds.py`, `newel/rescore.py`, `newel/service.py`, `tests/test_service.py`, `worker/index.ts` |
 | Market relevance and commercial potential | A deadline with a public hit rate, not one more map | [The record](https://newel.historiah.workers.dev/record), [Market](#market-and-costs) |
 | Suitability for Bittensor | Better forecasts make the promised time longer, and the ocean is the referee, so outside miners can compete without trusting us | `newel/promise.py`, [Miners](https://newel.historiah.workers.dev/miners) |
 | Scalability and economic sustainability | The ground truth is free and worldwide, and running costs are close to zero | [Market and costs](#market-and-costs) |
