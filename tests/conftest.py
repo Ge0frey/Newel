@@ -169,7 +169,7 @@ def world(archive, monkeypatch, tmp_path):
     return World(archive, monkeypatch, tmp_path)
 
 
-@pytest.fixture(scope="session")
+@pytest.fixture(scope="module")  # no longer: what it replaces must be back in place for the other files' tests
 def three_rounds(archive, tmp_path_factory):
     with pytest.MonkeyPatch.context() as patch:
         w = World(archive, patch, tmp_path_factory.mktemp("rounds"))
