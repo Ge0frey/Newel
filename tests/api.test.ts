@@ -5,7 +5,7 @@ import { key, MINER, OTHER, Site, STRANGER, VALIDATOR } from './site';
 
 const NOON = Date.parse('2026-12-24T12:00:00Z');
 const HOUR = 3600_000;
-const ago = (hours: number) => new Date(NOON - hours * HOUR).toISOString();
+const ago = (hours: number) => `${new Date(NOON - hours * HOUR).toISOString().slice(0, 16)}Z`;
 const sha256 = async (body: string) => hex(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(body))));
 
 let site: Site;
@@ -217,11 +217,36 @@ describe('an incident', () => {
     ['a sighting more than a day old', { sightings: [{ ...sighting, at: ago(25) }] }],
     ['two sightings 5 hours apart', { sightings: [sighting, { ...sighting, at: ago(6) }] }],
     ['two sightings 25 hours apart', { sightings: [sighting, { ...sighting, at: ago(26) }] }],
+    ['a time nobody can read', { sightings: [{ ...sighting, at: 'yesterday noon' }] }],
+    ['a minus sign missing, 12 hours apart', { sightings: [sighting, { ...sighting, lat: -13, at: ago(13) }] }],
     ['no place', { place: undefined }],
     ['a place off the globe', { place: { ...place, lat: 91 } }],
   ])('is refused with %s', async (_, over) => {
     expect((await create(over)).status).toBe(400);
     expect(await work()).toEqual([]);
+  });
+
+  it('keeps every time in one form, whatever form it came in', async () => {
+    const { id } = (await create({ sightings: [{ ...sighting, at: '24 Dec 2026 10:59:30 UTC' }] })).value;
+    expect((await show(id)).sightings).toEqual([{ ...sighting, at: '2026-12-24T10:59Z' }]);
+  });
+
+  it('hands out the newest questions first, so that stuck ones hold up nobody, and lets them go after a day', async () => {
+    for (let i = 0; i < 25; i++) await create({}, { 'cf-connecting-ip': `10.0.0.${i}` });
+    site.at(NOON + 1000);
+    const { id } = (await create({}, { 'cf-connecting-ip': '10.0.1.1' })).value;
+    const waiting = await work(VALIDATOR);
+    expect(waiting.length).toBe(20);
+    expect(waiting[0].id).toBe(id);
+    site.at(NOON + 25 * HOUR);
+    expect(await work()).toEqual([]);
+  });
+
+  it('refuses a new sighting that can’t be the same object', async () => {
+    const { id } = (await create({ sightings: [{ ...sighting, at: ago(8) }] })).value;
+    const add = (over: object) => site.call('POST', `/api/incidents/${id}/sightings`, { ...sighting, ...over });
+    expect(await add({ lon: 59 })).toMatchObject({ status: 400, value: { error: 'sighting: nothing drifts that far in that time' } });
+    expect((await add({ lat: 13.6 })).status).toBe(200); // 56 km in 7 hours: a strong current
   });
 
   it('F11: takes a second sighting later, asks the miners again and keeps the first answer listed', async () => {
@@ -279,15 +304,19 @@ describe('an incident', () => {
     expect((await site.call('POST', `/api/incidents/${id}/sightings`, sighting)).status).toBe(409);
   });
 
-  it('is limited to five a minute for one visitor and 200 a day for all', async () => {
+  it('is limited to five a minute for one visitor and 400 sightings a day for all', async () => {
     const from = (n: number) => ({ 'cf-connecting-ip': `192.0.2.${n}` });
     const five = async (n: number) => {
       for (let i = 0; i < 5; i++) expect((await create({}, from(n))).status).toBe(201);
     };
     await five(1);
     expect((await create({}, from(1))).status).toBe(429);
-    for (let n = 2; n <= 40; n++) await five(n);
-    expect(await create({}, from(41))).toMatchObject({ status: 429, value: { error: 'too many incidents today' } });
+    for (let n = 2; n <= 79; n++) await five(n);
+    const { id } = (await create({ sightings: [{ ...sighting, at: ago(8) }] }, from(80))).value;
+    const add = (hours: number) => site.call('POST', `/api/incidents/${id}/sightings`, { ...sighting, at: ago(hours) });
+    for (const hours of [7, 6, 5, 4]) expect((await add(hours)).status).toBe(200);
+    expect(await create({}, from(81))).toMatchObject({ status: 429, value: { error: 'too many questions today' } });
+    expect((await add(3)).status).toBe(429); // a new sighting asks the ocean model as much as a new incident
     site.at(NOON + 24 * HOUR + 1000);
     expect((await create({ sightings: [{ ...sighting, at: ago(-24) }] }, from(1))).status).toBe(201);
     const kept = JSON.stringify(site.db.sql.prepare('SELECT * FROM incidents').all());

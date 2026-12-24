@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { middlePath, sortBoats, timing } from '../shared/boats';
-import { basis, earlierIsUsable, sightingProblem } from '../shared/incident';
+import { basis, earlierIsUsable, sightingProblem, tooFarApart } from '../shared/incident';
+import { apartFix } from '../src/lib/sighting';
 import type { Answer, Boat, Point } from '../shared/types';
 
 // Along a meridian one degree is 111.2 km, and a knot is 1.852 km/h, so every case below can be done by hand.
@@ -83,6 +84,19 @@ describe('sightings', () => {
   it('an earlier one has to be 6 to 24 hours older', () => {
     const gap = (h: number) => earlierIsUsable(seen('2026-12-24T12:00Z'), seen(new Date(now - h * 3600_000).toISOString()));
     expect([5, 6, 24, 25].map(gap)).toEqual([false, true, true, false]);
+  });
+  it.each([
+    ['55 km in 6 hours, a strong current', 13.5, -59, false],
+    ['a minus sign missing on the latitude', -13, -59, true],
+    ['a minus sign missing on the longitude', 13, 59, true],
+  ])('%s', (_, lat, lon, wrong) => {
+    expect(tooFarApart(seen('2026-12-24T12:00Z'), seen('2026-12-24T06:00Z', lat, lon))).toBe(wrong);
+  });
+  it('two positions a few minutes apart may differ by what a rough position costs', () => {
+    expect(tooFarApart(seen('2026-12-24T12:00Z'), seen('2026-12-24T11:50Z', 13.09))).toBe(false);
+  });
+  it('says what is wrong with an impossible pair', () => {
+    expect(apartFix(seen('2026-12-24T12:00Z'), seen('2026-12-24T00:00Z', -13))).toBe('The two are 2,891 km apart in 12 h. Nothing drifts that fast.');
   });
   it('the answer rests on the newest and the oldest usable one, in whatever order they came', () => {
     const list = [seen('2026-12-24T00:00Z'), seen('2026-12-24T12:00Z'), seen('2026-12-23T18:00Z'), seen('2026-12-24T09:00Z')];
