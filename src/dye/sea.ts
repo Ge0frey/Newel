@@ -41,12 +41,35 @@ export function sea(host: HTMLElement, o: Sea): ((hour: number) => void) | null 
   const paths = (o.answer?.paths?.along ?? []).map((a, i) => spin([a, o.answer!.paths!.across[i]!]));
   const [ink, land, water] = [css('--color-text'), css('--color-land'), css('--color-bg')];
 
-  // the name of the place sits where its line meets the top of the water, or beside the line when that lies flat
-  const steep = Math.abs(ux) > 0.35;
-  const labelY = phone ? 14 : 76;
-  const labelX = steep ? lx + ((ly - labelY) * uy) / ux + 12 : 16;
-  label.style.left = `${Math.max(phone ? 12 : 40, Math.min(labelX, W - label.offsetWidth - 12))}px`;
-  label.style.top = `${steep ? labelY : Math.max(labelY, Math.min(ly + ((lx - 16) * ux) / (uy || 1) - 30, bottom - 30))}px`;
+  // The name of the place sits where its line meets the top of the water, or the left side when the line lies flat. When
+  // that spot is taken or out of the picture, it goes behind the place, before it, or along the line: wherever it is
+  // clear of the line, the legend and both marks.
+  const edge = phone ? 12 : 40;
+  const [wide, high] = [label.offsetWidth, label.offsetHeight];
+  const legend = host.querySelector<HTMLElement>('.key');
+  legend?.classList.toggle('left', ux * uy < -0.1); // the object or the place is at the top right then
+  const nameTop = phone ? 14 : 76;
+  const spots = [
+    Math.abs(ux) > 0.35 ? [lx + ((ly - nameTop) * uy) / ux + 12, nameTop] : [edge, ly + ((lx - edge) * ux) / uy - 30],
+    ...[0, 1, -1, 2, -2].flatMap((along) =>
+      [1, -1].map((side) => {
+        const off = side * ((Math.abs(ux) * wide + Math.abs(uy) * high) / 2 + 12);
+        const on = along * ((Math.abs(uy) * wide + Math.abs(ux) * high) / 2 + 16);
+        return [lx + ux * off - uy * on - wide / 2, ly + uy * off + ux * on - high / 2];
+      }),
+    ),
+  ] as [number, number][];
+  const isFree = ([x, y]: [number, number]) => {
+    const near = (mx: number, my: number, r: number) => mx > x - r && mx < x + wide + r && my > y - r && my < y + high + r;
+    const sides = [x, x + wide].flatMap((cx) => [y, y + high].map((cy) => (cx - lx) * ux + (cy - ly) * uy > 0));
+    const onLegend =
+      legend && x + wide > legend.offsetLeft - 8 && x < legend.offsetLeft + legend.offsetWidth + 8 && y + high > legend.offsetTop && y < legend.offsetTop + legend.offsetHeight;
+    const inside = x >= 12 && x + wide <= W - 12 && y >= top + 8 && y + high <= bottom - 8;
+    return inside && !onLegend && new Set(sides).size === 1 && !near(x0 + px * scale, y0 + py * scale, 12) && !near(x0, y0, 16);
+  };
+  const [nameX, nameY] = spots.find(isFree) ?? spots[1]!;
+  label.style.left = `${Math.max(12, Math.min(nameX, W - wide - 12))}px`;
+  label.style.top = `${Math.max(top + 8, Math.min(nameY, bottom - high - 8))}px`;
 
   const words = [...host.querySelectorAll('[data-clear]'), ...document.querySelectorAll('.bar')];
   const say = (g: CanvasRenderingContext2D, text: string, x: number, y: number, weight = 400) => {
@@ -79,7 +102,8 @@ export function sea(host: HTMLElement, o: Sea): ((hour: number) => void) | null 
     const taken: number[][] = [];
     for (const [name, lat, lon] of o.coast.flatMap((s) => s.towns).sort((a, b) => a[3] - b[3])) {
       const [x, y] = at(lat, lon).map((v, i) => (i ? y0 : x0) + v * scale) as [number, number];
-      if (x < 10 || x > W - 90 || y < top + 20 || y > bottom - 10 || taken.some((q) => Math.hypot(q[0]! - x, q[1]! - y) < 60)) continue;
+      const underName = x > nameX - 100 && x < nameX + wide + 10 && y > nameY - 12 && y < nameY + high + 12;
+      if (underName || x < 10 || x > W - 90 || y < top + 20 || y > bottom - 10 || taken.some((q) => Math.hypot(q[0]! - x, q[1]! - y) < 60)) continue;
       taken.push([x, y]);
       g.beginPath();
       g.arc(x, y, 3.5, 0, 7);
@@ -142,9 +166,10 @@ export function sea(host: HTMLElement, o: Sea): ((hour: number) => void) | null 
     g.strokeStyle = css('--track-case');
     g.lineWidth = 3;
     g.stroke();
-    say(g, o.seenLabel, Math.min(x0 - 34, W - 90), y0 + 36, 600);
+    const [bx, by] = [phone ? 16 : 40, H - (phone ? 92 : 124)];
+    const onBar = x0 - 34 < bx + Math.max(10 * scale, 40) + 8 && y0 + 36 > by - 28;
+    say(g, o.seenLabel, Math.min(x0 - 34, W - 90), onBar ? y0 - 18 : y0 + 36, 600);
     if (paths.length) {
-      const [bx, by] = [phone ? 16 : 40, H - (phone ? 92 : 124)];
       g.strokeStyle = ink;
       g.lineWidth = 2;
       g.beginPath();

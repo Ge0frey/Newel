@@ -152,15 +152,20 @@ export function stage(host: HTMLElement, d: Drift, o: StageOptions): ((hour: num
   if (label) {
     const put = (y: number) => {
       const x = x0 + far * scale + (y - y0) * Math.tan(turn);
-      const beside = Math.max(phone ? 16 : 40, Math.min(x + (phone ? 14 : 24), W - label.offsetWidth - 10));
-      label.style.left = `${tile && !phone && W < 620 ? x - label.offsetWidth - 10 : beside}px`;
+      const right = x + (phone ? 14 : 24);
+      const left = Math.min(x, x + label.offsetHeight * Math.tan(turn)) - label.offsetWidth - 10; // for a line at the edge
+      const beside = right + label.offsetWidth <= W - 10 ? right : left;
+      label.style.left = `${Math.max(phone ? 12 : 40, tile && !phone && W < 620 ? left : beside)}px`;
       label.style.top = `${y}px`;
     };
     put(tile || phone ? 12 : 74);
     const key = host.querySelector('.key')?.getBoundingClientRect();
     const own = label.getBoundingClientRect();
-    const left = host.getBoundingClientRect().left + x0 + far * scale;
-    if (key && phone && left < key.right + 8) lineTop = key.bottom - host.getBoundingClientRect().top + 8; // not through its words
+    if (key) {
+      const box = host.getBoundingClientRect();
+      const lineAt = [key.top, key.bottom].map((y) => box.left + x0 + far * scale + (y - box.top - y0) * Math.tan(turn));
+      if (Math.min(...lineAt) < key.right + 8 && Math.max(...lineAt) > key.left - 8) lineTop = key.bottom - box.top + 8; // not through its words
+    }
     if (key && own.left < key.right + 8 && own.right > key.left - 8 && own.top < key.bottom && own.bottom > key.top)
       put(key.bottom - host.getBoundingClientRect().top + 8); // under the legend
   }
