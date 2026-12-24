@@ -1,7 +1,7 @@
 """The validator: opens a round a day, grades it three days later, sets weights and answers officers' questions.
 
 Everything it knows is in one SQLite file, and every step can be repeated. After a crash or a night asleep it looks at
-the clock and carries on where it stopped.
+the clock and carries on where it stopped. On a new computer it first takes over the rounds that the site has.
 """
 
 import datetime as dt
@@ -30,6 +30,7 @@ FIRST_HOUR, LAST_HOUR = 8, 20  # a round opens at 08:00 UTC, or once the compute
 WAIT_S = 45  # for the miners, before the free model answers alone
 PATIENCE_H = 6  # for one round's weights to show on the chain, before the next round is graded anyway
 WEIGHTS_EVERY_S = 6 * 3600  # weights go stale on the chain after about 16 hours
+WEIGHTS_AGAIN_S = 600  # after the chain refused them
 LIST_EVERY_S = 1800  # a miner that registers can hand in files once the site has heard of it
 SHOWN_KM = 25  # the home page shows a promise at this distance
 SAMPLES = 12  # and the forecasts of at most this many miners for the same buoy
@@ -105,6 +106,23 @@ class Validator:
         self.weighed = self.listed = 0.0
 
     # ---------- rounds ----------
+
+    def recover(self):
+        """Take over the rounds that the site has and this computer doesn't. Without this, a validator that moved would
+        open today's round a second time. The free model's own file is fetched once it is needed."""
+        known = {r["id"] for r in self.store.all()}
+        for head in self.site.read("/api/rounds"):
+            if head["id"] in known:
+                continue
+            doc = self.site.read(f"/api/rounds/{head['id']}")
+            if doc["state"] == "open":
+                try:
+                    self.site.file(doc["id"], self.me)
+                    doc["state"] = "sealed"  # the site only hears of this at the cutoff
+                except Rejected:
+                    pass  # not locked yet: the next step does it
+            self.store.save(doc)
+            say(f"round {doc['id']} taken over from the site: {doc['state']}")
 
     def graded(self):
         return [r for r in self.store.all() if r["state"] == "graded"]
@@ -199,6 +217,10 @@ class Validator:
 
     def record(self, doc, files, went=None):
         plain = self.store.free(doc["id"])
+        if plain is None:  # locked on another computer; everyone can open it by now
+            locked, _ = self.site.file(doc["id"], self.me)
+            plain = sealed.unlock(locked, dt.datetime.fromtimestamp(hours(doc["closes"]) * 3600, UTC))
+            self.store.save(doc, plain)
         about, ids = sealed.about(plain), rounds.ids(doc["question"])
         opened = sealed.unpack(plain, doc["id"], self.me, ids)
         free = np.stack([opened[b] for b in ids])
@@ -364,10 +386,15 @@ class Validator:
                 if self.settled():
                     self.grade(doc)
         if time.time() - self.weighed > WEIGHTS_EVERY_S:
-            self.weigh()
+            try:
+                self.weigh()
+            except ChainError as e:  # after a restart the chain usually wants more time between two updates
+                self.weighed = time.time() - WEIGHTS_EVERY_S + WEIGHTS_AGAIN_S
+                say(f"weights not sent, next try in {WEIGHTS_AGAIN_S // 60} minutes: {e}")
         self.confirm()
 
     def run(self):
+        self.recover()
         self.introduce()
 
         def forever(job, pause):

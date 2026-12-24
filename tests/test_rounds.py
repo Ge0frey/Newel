@@ -6,8 +6,9 @@ import numpy as np
 import pytest
 from conftest import DAYS
 
-from newel import rescore, sealed
+from newel import rescore, sealed, validator
 from newel.buoys import draw
+from newel.chain import ChainError
 from newel.clock import iso
 from newel.net import Unavailable
 
@@ -243,6 +244,40 @@ def test_a_validator_that_lies_is_caught(three_rounds, what, named):
         three_rounds.chain.rows.pop()
     assert code == rescore.DIFFERS
     assert named in said.split("does not match:")[1], said
+
+
+def test_a_new_computer_takes_over_in_the_middle_of_a_round(world, tmp_path):
+    """The store is lost twice: before the cutoff, and again once the round is graded."""
+
+    def move(w, doc=None):
+        w.validator.store = validator.Store(tmp_path / f"{time.time()}.sqlite")
+        w.validator.recover()
+
+    _, doc = world.play(DAYS[0], move)
+    assert doc["state"] == "graded" and [m["note"] for m in doc["miners"]] == [None] * 4
+    assert check(world, doc)[0] == rescore.MATCHES
+    before = world.validator.store.all(), world.validator.shares()
+    move(world)
+    assert (world.validator.store.all(), world.validator.shares()) == before
+
+
+def test_weights_that_come_too_soon_are_tried_again_later(world, monkeypatch):
+    """The chain takes one update per 100 blocks. The rest of the validator's work must not wait for that."""
+    v, tries, confirmed = world.validator, [], []
+
+    def refuse(*_):
+        tries.append(1)
+        raise ChainError("the rate limit is 100 blocks")
+
+    monkeypatch.setattr(world.chain, "set_weights", refuse)
+    monkeypatch.setattr(v, "due", lambda: None)
+    monkeypatch.setattr(v, "confirm", lambda: confirmed.append(1))
+    v.step()
+    v.step()
+    assert len(tries) == 1 and len(confirmed) == 2
+    v.weighed -= validator.WEIGHTS_AGAIN_S
+    v.step()
+    assert len(tries) == 2
 
 
 def test_files_that_break_the_rules_count_as_missing(world):

@@ -1,0 +1,9 @@
+# Only what the validator and the miners need. No keys, settings or local state can end up in the image.
+*
+!newel
+!scripts/container.sh
+!pyproject.toml
+!uv.lock
+!README.md
+!LICENSE
+**/__pycache__
