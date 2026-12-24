@@ -1,0 +1,84 @@
+:root {
+  /* color: water */
+  --color-bg: #17474C;
+  --color-text: #F4F7F0;
+  --color-text-muted: #BAD3D2;
+  --color-deep: #0B282C;
+  --color-on-deep: #F4F7F0;
+  --color-on-deep-muted: #A9C6C6;
+  /* color: plates */
+  --color-surface: #E8EFEC;
+  --color-on-surface: #0B282C;
+  --color-on-surface-muted: #36565A;
+  --color-rule: #A3BBBA;
+  --color-field: #F8FBF9;
+  --color-border: #5E8084;
+  /* color: dye, from thin to dense */
+  --dye-thin: #8C6A86;
+  --dye-spread: #F7CAD5;
+  --dye-dense: #FF5F88;
+  --dye-thin-deep: #5A4A60;
+  --dye-spread-deep: #F7CAD5;
+  --dye-dense-deep: #FF5F88;
+  --color-land: #0B282C;
+  --color-cell: #365F63;
+  --color-sample: #154247;
+  --color-tile: #D5E2DF;
+  --dye-thin-tile: #C9B0C0;
+  --dye-spread-tile: #D07A97;
+  --dye-dense-tile: #C4255A;
+  --track: #0B282C;
+  --track-case: #F4F7F0;
+  /* color: meaning */
+  --color-spare: #F7CAD5;
+  --color-on-spare: #0B282C;
+  --color-accent: #FF5F88;
+  --color-on-accent: #0B282C;
+  --color-danger: #8E2A0B;
+  /* color: actions */
+  --color-action: #F4F7F0;
+  --color-action-hover: #FFFFFF;
+  --color-on-action: #0B282C;
+  --color-act: #0B282C;
+  --color-act-hover: #1D4A50;
+  --color-on-act: #F4F7F0;
+  --color-focus: #F4F7F0;
+  --color-focus-surface: #0B282C;
+  /* type */
+  --font-display: "Besley", Georgia, serif;
+  --font-text: "Commissioner", Verdana, sans-serif;
+  --font-mono: "Sometype Mono", ui-monospace, monospace;
+  --display-weight: 700;
+  --display-stretch: 100%;
+  --leading-tight: 0.98;
+  --leading-text: 1.45;
+  --tracking-tight: -0.03em;
+  --text-xs: 0.8125rem;
+  --text-sm: 0.9375rem;
+  --text-md: 1.0625rem;
+  --text-lg: 1.375rem;
+  --text-xl: 2rem;
+  --text-2xl: clamp(2rem, 4vw, 3.75rem);
+  --text-3xl: clamp(2.75rem, 6.6vw, 6.5rem);
+  --text-hero: clamp(2.75rem, 6.05vw, 7.6rem);
+  --text-hour: 10.2rem;
+  /* space */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 24px;
+  --space-6: 40px;
+  --space-7: 64px;
+  --space-8: 112px;
+  --dock: 500px;
+  --view: min(100vh, 1600px);
+  /* shape */
+  --radius-control: 3px;
+  --border-w: 1px;
+  --control-h: 46px;
+  /* motion */
+  --duration-fast: 120ms;
+  --duration-plate: 240ms;
+  --ease-settle: cubic-bezier(0.2, 0.8, 0.2, 1);
+}
