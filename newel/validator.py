@@ -9,7 +9,6 @@ import json
 import sqlite3
 import threading
 import time
-import traceback
 from pathlib import Path
 
 import numpy as np
@@ -17,27 +16,23 @@ import numpy as np
 from . import beacon, rounds, sealed
 from .answer import answer, read_rows
 from .buoys import read_feed, reporting
-from .chain import ChainError
 from .clock import UTC, day, hours, iso, now
 from .miners import MINERS
 from .net import Unavailable
 from .paths import HOURS, along, first_crossing, turn
 from .promise import load_margins, weighted_hour
 from .score import DISTANCES, ROUNDS_AVERAGED, pay, weights
+from .service import attempt, forever, say
 from .site import Rejected
 
 FIRST_HOUR, LAST_HOUR = 8, 20  # a round opens at 08:00 UTC, or once the computer is awake, until 20:00
 WAIT_S = 45  # for the miners, before the free model answers alone
 PATIENCE_H = 6  # for one round's weights to show on the chain, before the next round is graded anyway
 WEIGHTS_EVERY_S = 6 * 3600  # weights go stale on the chain after about 16 hours
-WEIGHTS_AGAIN_S = 600  # after the chain refused them
+WEIGHTS_AGAIN_S = 600  # after a restart the chain usually wants more time between two updates
 LIST_EVERY_S = 1800  # a miner that registers can hand in files once the site has heard of it
 SHOWN_KM = 25  # the home page shows a promise at this distance
 SAMPLES = 12  # and the forecasts of at most this many miners for the same buoy
-
-
-def say(*words):
-    print(now().strftime("%d %b %H:%M:%S"), *words, flush=True)
 
 
 class Store:
@@ -108,14 +103,19 @@ class Validator:
         self.team = team or {}
         self.margins = load_margins("m1")
         self.weighed = self.listed = 0.0
+        self.untold = set()  # rounds that changed here and that the site may not know of yet
 
     # ---------- rounds ----------
 
     def recover(self):
         """Take over the rounds that the site has and this computer doesn't. Without this, a validator that moved would
         open today's round a second time. The free model's own file is fetched once it is needed."""
-        known = {r["id"] for r in self.store.all()}
-        for head in self.site.read("/api/rounds"):
+        known = {r["id"]: r["state"] for r in self.store.all()}
+        heads = self.site.read("/api/rounds")
+        told = {head["id"]: head["state"] for head in heads}
+        far = {None: 0, "open": 1, "sealed": 2, "drifting": 3}  # graded and skipped are the end of a round
+        self.untold |= {k for k, state in known.items() if far.get(state, 4) > far.get(told.get(k), 4)}
+        for head in heads:
             if head["id"] in known:
                 continue
             doc = self.site.read(f"/api/rounds/{head['id']}")
@@ -180,6 +180,11 @@ class Validator:
         self.store.save(doc)
         self.publish(doc)
         say(f"no round on {today}: this computer was off between {FIRST_HOUR}:00 and {LAST_HOUR}:00 UTC")
+
+    def miss(self, doc):
+        doc |= {"state": "skipped", "note": "the validator stopped before it had locked its own file"}
+        self.store.save(doc)
+        self.publish(doc)
 
     def seal(self, doc):
         """Lock the free model's paths and hand them in like any miner, before the round closes."""
@@ -313,6 +318,7 @@ class Validator:
     # ---------- the site ----------
 
     def publish(self, doc):
+        self.untold.add(doc["id"])
         rows = [
             [b["id"], d, p["state"], p["promised"], p["crossed"], b["lat"], b["lon"]]
             for b in doc["buoys"]
@@ -323,6 +329,7 @@ class Validator:
         head = {k: doc[k] for k in names if k in doc} | {"rows": rows}
         parts = [json.dumps(x, separators=(",", ":"), ensure_ascii=False).encode() for x in (head, doc)]
         self.site.call("PUT", f"/api/rounds/{doc['id']}", b"\n".join(parts))
+        self.untold.discard(doc["id"])
 
     def introduce(self):
         """Tell the site who is registered, how they rank, which promise to open with and which subnet this is."""
@@ -361,65 +368,55 @@ class Validator:
     # ---------- officers ----------
 
     def reply(self):
-        """Answer the questions that are ready: every paid miner has sent its paths, or 45 seconds have passed."""
         work = self.site.call("GET", "/api/work", waits=(2,))
         clock = dt.datetime.fromisoformat(work["now"])
         for i in work["incidents"]:
-            share = self.shares()
-            sent = {f["hotkey"]: read_rows(f["paths"]) for f in i["forecasts"]}
-            paid = {k for k, v in share.items() if v > 0 and k != self.me}
-            waited = (clock - dt.datetime.fromisoformat(i["asked"])).total_seconds()
-            if not (paid and paid <= set(sent)) and waited < WAIT_S and (paid or waited < 1):
-                continue
-            share = {k: v for k, v in share.items() if k != self.me}
-            said = answer(i["sightings"], i["place"], sent, share, self.margins)
-            self.site.call("PUT", f"/api/answers/{i['id']}", said)
-            say(f"incident {i['id']}: {said['kind']}, {said['miners']} miners, {waited:.0f} s after it was asked")
+            attempt(self.decide, i, clock)
+
+    def decide(self, i, clock):
+        """Answer a question once it is ready: every paid miner has sent its paths, or 45 seconds have passed."""
+        share = self.shares()
+        sent = {f["hotkey"]: read_rows(f["paths"]) for f in i["forecasts"]}
+        paid = {k for k, v in share.items() if v > 0 and k != self.me}
+        waited = (clock - dt.datetime.fromisoformat(i["asked"])).total_seconds()
+        if not (paid and paid <= set(sent)) and waited < WAIT_S and (paid or waited < 1):
+            return
+        share = {k: v for k, v in share.items() if k != self.me}
+        said = answer(i["sightings"], i["place"], sent, share, self.margins)
+        self.site.call("PUT", f"/api/answers/{i['id']}", said)
+        say(f"incident {i['id']}: {said['kind']}, {said['miners']} miners, {waited:.0f} s after it was asked")
 
     # ---------- the day ----------
 
     def step(self):
-        """Do whatever the clock asks for, once."""
+        """Do whatever the clock asks for, once. Each job stands alone, so today's round and the weights don't wait for
+        one that fails. Only grading goes in order, because a round's pay rests on the rounds before it."""
+        fine = [True]
         if time.time() - self.listed > LIST_EVERY_S:
-            self.introduce()
+            fine.append(attempt(self.introduce))
         if what := self.due():
-            self.open() if what == "open" else self.skip()
+            fine.append(attempt(self.open if what == "open" else self.skip))
+        grading = True
         for doc in self.store.all():
+            if doc["id"] in self.untold and doc["state"] != "sealed":  # that state stays here until the cutoff
+                fine.append(attempt(self.publish, doc))
             closed = now().timestamp() / 3600 - hours(doc["closes"]) if "closes" in doc else 0
             if doc["state"] == "open" and closed < 0:
-                self.seal(doc)
+                fine.append(attempt(self.seal, doc))
             elif doc["state"] == "open":
-                doc |= {"state": "skipped", "note": "the validator stopped before it had locked its own file"}
-                self.store.save(doc)
-                self.publish(doc)
+                fine.append(attempt(self.miss, doc))
             elif doc["state"] == "sealed" and closed > 30 / 3600:
-                self.reveal(doc)
+                fine.append(attempt(self.reveal, doc))
             elif doc["state"] == "drifting" and now().timestamp() / 3600 > hours(doc["start"]) + rounds.GRADED_H:
-                if self.settled():
-                    self.grade(doc)
-        if time.time() - self.weighed > WEIGHTS_EVERY_S:
-            try:
-                self.weigh()
-            except ChainError as e:  # after a restart the chain usually wants more time between two updates
-                self.weighed = time.time() - WEIGHTS_EVERY_S + WEIGHTS_AGAIN_S
-                say(f"weights not sent, next try in {WEIGHTS_AGAIN_S // 60} minutes: {e}")
-        self.confirm()
+                if grading and self.settled():
+                    grading = attempt(self.grade, doc)
+        if time.time() - self.weighed > WEIGHTS_EVERY_S and not attempt(self.weigh):
+            self.weighed = time.time() - WEIGHTS_EVERY_S + WEIGHTS_AGAIN_S
+        attempt(self.confirm)
+        return grading and all(fine)
 
     def run(self):
         self.recover()
-        self.introduce()
-
-        def forever(job, pause):
-            while True:
-                try:
-                    job()
-                except Exception as e:  # noqa: BLE001 - a service outlives any single failure, and says what it was
-                    say(f"{job.__name__} failed and will be tried again: {type(e).__name__}: {e}")
-                    if not isinstance(e, (Unavailable, Rejected, ChainError)):
-                        traceback.print_exc()
-                    time.sleep(pause)
-                time.sleep(pause)
-
         threading.Thread(target=forever, args=(self.reply, 5), daemon=True).start()
         say(f"validating as {self.me}. Rounds so far: {len(self.store.all())}. Today is {day(time.time() / 3600)}")
         forever(self.step, 20)

@@ -81,5 +81,6 @@ def advect(start, hour, days, extra=0.0):
             ],
             1,
         )
+        at[np.abs(at[:, 0]) > 90] = np.nan  # carried past a pole: that isn't a position
         path.append(at.copy())
     return np.stack(path, 1)
