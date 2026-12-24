@@ -228,7 +228,9 @@ async function approve(request: Request, env: Env, id: string, now: number) {
   const answers = JSON.parse(row.answers) as Answer[];
   const role = words(body.role, 60);
   if (!role) throw new Refused(400, 'who approves it?');
-  if (answers.length && body.answer !== answers.length - 1) throw new Refused(409, 'there is a newer answer');
+  const sightings = (JSON.parse(row.sightings) as Sighting[]).length;
+  const current = answers.findIndex((a) => a.sightings === sightings); // -1: the newest sighting has no answer yet
+  if (answers.length && body.answer !== current) throw new Refused(409, 'there is a newer answer');
   const time = (v: unknown) => (typeof v === 'string' && !Number.isNaN(Date.parse(v)) ? minute(Date.parse(v)) : null);
   const boats = (Array.isArray(body.boats) ? body.boats : []).slice(0, 12).map((b: Record<string, unknown>): PlanBoat => {
     const boat = {
@@ -249,7 +251,7 @@ async function approve(request: Request, env: Env, id: string, now: number) {
     return boat;
   });
   if (!boats.length) throw new Refused(400, 'pick at least one boat');
-  const plan: Plan = { role, approved: row.clock ?? minute(now), answer: answers.length - 1, boats };
+  const plan: Plan = { role, approved: row.clock ?? minute(now), answer: current, sightings, boats };
   await env.DB.prepare('UPDATE incidents SET plan = ?2 WHERE id = ?1').bind(id, JSON.stringify(plan)).run();
   return json(plan, 201);
 }
@@ -312,9 +314,10 @@ async function putAnswer(request: Request, env: Env, id: string, now: number) {
   const answers = JSON.parse(row.answers) as Answer[];
   const asked = (JSON.parse(row.sightings) as Sighting[]).length;
   if (answer.sightings !== asked) throw new Refused(409, 'a sighting was added in the meantime');
+  const plan = row.plan ? (JSON.parse(row.plan) as Plan) : null;
   const others = answers.filter((a) => a.sightings !== asked);
-  // only the newest answer keeps its paths: the earlier ones are listed, not drawn
-  const list = [...others.map((a) => ({ ...a, paths: null })), answer];
+  // only the newest answer keeps its paths, and the one that the plan rests on: the others are listed, not drawn
+  const list = [...others.map((a, i) => (i === plan?.answer ? a : { ...a, paths: null })), answer];
   await env.DB.prepare('UPDATE incidents SET answers = ?2, open = 0 WHERE id = ?1 AND sightings = ?3')
     .bind(id, JSON.stringify(list), row.sightings)
     .run();
