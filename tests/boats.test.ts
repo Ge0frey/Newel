@@ -8,7 +8,7 @@ const boat = (over: Partial<Boat>): Boat => ({ id: 'b', name: 'Boat', base: '', 
 const still = (p: Point) => () => p;
 const northward = (kmh: number) => (h: number) => ({ lat: (kmh * h) / 111.2, lon: 0 });
 
-describe('order-by times', () => {
+describe('F7: order-by times', () => {
   it('object at rest 55.6 km away, 10 knots, 1 h to get ready, deadline at 10 h', () => {
     // 55.6 / 18.52 = 3.002 h at sea. There an hour early: 10 - 1 - 3.002 - 1 = 4.998 h
     const t = timing(boat({ lat: 0.5, ready: 1 }), still({ lat: 0, lon: 0 }), 0, 10);

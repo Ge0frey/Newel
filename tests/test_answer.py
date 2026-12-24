@@ -7,6 +7,7 @@ from newel import answer
 from newel.clock import hours, iso
 from newel.geo import to_degrees
 from newel.miners import incident_paths
+from newel.paths import along, first_crossing
 from newel.promise import load_margins
 
 T0 = hours("2026-12-20T12:00Z")
@@ -31,8 +32,7 @@ class Sea:
         seen = [{"lat": lat, "lon": lon, "at": iso(T0)}]
         if sightings == 2:
             seen.append({"lat": float(before[0]), "lon": float(before[1]), "at": iso(T0 - 24)})
-        rng = np.random.default_rng(i)
-        paths = {who: incident_paths(who, self.lines, MARGINS["spread_km"], rng) for who in sent}
+        paths = {who: incident_paths(who, self.lines, MARGINS["spread_km"]) for who in sent}
         return answer.answer(seen, {"lat": float(there[0]), "lon": float(there[1])}, paths, SHARES, MARGINS)
 
 
@@ -109,6 +109,29 @@ def test_one_sighting_says_so_and_promises_less_than_two(sea, km):
     assert np.mean(one) < np.mean(two) - 1, (np.mean(one), np.mean(two))
 
 
+def test_the_same_question_gets_the_same_answer(sea):
+    """With paths drawn at random it typically moved by 2.6 hours, and one in eight sometimes became "not before"."""
+    for i in range(0, 400, 10):
+        for sent in (SHARES, {}):
+            a, b = sea.ask(i, sent=sent), sea.ask(i, sent=sent)
+            assert (a["kind"], a["until"], a["paths"]) == (b["kind"], b["until"], b["paths"])
+
+
+@pytest.mark.parametrize("sightings", [1, 2])
+@pytest.mark.parametrize("km", [15.1, 25, 40])
+def test_nine_in_ten_real_buoys_arrive_after_the_time_given(sea, archive, km, sightings):
+    """Counted over the buoys that did cross the line and got a time, on currents from past days."""
+    held = []
+    for i in range(400):
+        said = sea.ask(i, sightings, km)
+        ahead = np.degrees(np.arctan2(*archive.drift[i][::-1]))
+        came = float(first_crossing(along(archive.truth[i], ahead), km))
+        if said["until"] and came <= 72:
+            held.append(came >= time_given(said) - 1 / 60)  # times are given to the minute
+    assert len(held) > 90
+    assert np.mean(held) >= 0.9, (sum(held), len(held))
+
+
 def test_without_paid_miners_the_free_model_answers_and_says_so(sea):
     i = calm(sea)
     paid, alone = sea.ask(i), sea.ask(i, sent={})
@@ -141,6 +164,6 @@ def test_paths_that_make_no_sense_are_left_out(rows):
 
 
 def test_paths_survive_the_trip_to_the_website(archive):
-    paths = incident_paths("good", {"good": archive.centre["good"][3]}, MARGINS["spread_km"], np.random.default_rng(1))
+    paths = incident_paths("good", {"good": archive.centre["good"][3]}, MARGINS["spread_km"])
     back = answer.read_rows(answer.forecast_rows(paths))
     assert np.abs(back - paths).max() < 0.6  # rounded to 0.1 km, and straight between every third hour

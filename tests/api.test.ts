@@ -224,7 +224,7 @@ describe('an incident', () => {
     expect(await work()).toEqual([]);
   });
 
-  it('takes a second sighting later, asks the miners again and keeps the first answer listed', async () => {
+  it('F11: takes a second sighting later, asks the miners again and keeps the first answer listed', async () => {
     const { id } = (await create({ sightings: [{ ...sighting, at: ago(8) }] })).value;
     await site.signed(MINER, 'POST', `/api/incidents/${id}/forecasts`, { question: 1, north: [], east: [] });
     await answer(id);
@@ -253,11 +253,20 @@ describe('an incident', () => {
       role: 'Duty officer',
       approved: '2026-12-24T12:00Z',
       answer: 0,
+      sightings: 1,
       boats: [{ ...boat, order_by: '2026-12-24T15:00Z', reaches: '2026-12-24T18:00Z', crosses_land: false }],
     });
     await site.call('POST', `/api/incidents/${id}/sightings`, sighting);
+    expect((await show(id)).plan).toMatchObject({ answer: 0, sightings: 1 }); // it still says what it rests on
+    expect(await approve()).toMatchObject({ status: 409, value: { error: 'there is a newer answer' } }); // the old deadline is no basis for a new plan
+    expect(await approve({ answer: -1 })).toMatchObject({ status: 201, value: { answer: -1, sightings: 2 } }); // "act now", while nobody answers
     await answer(id, 2);
-    expect(await approve()).toMatchObject({ status: 409, value: { error: 'there is a newer answer' } });
+    expect((await approve({ answer: -1 })).status).toBe(409);
+    expect(await approve({ answer: 1 })).toMatchObject({ status: 201, value: { answer: 1, sightings: 2 } });
+    await site.call('POST', `/api/incidents/${id}/sightings`, { ...sighting, at: ago(0) });
+    await answer(id, 3);
+    const drawn = (await show(id)).answers.map((a: { paths: unknown }) => a.paths !== null);
+    expect(drawn).toEqual([false, true, true]); // the plan's page still draws the paths it was approved on
   });
 
   it('from the saved example has its answer at once, and never reaches the miners', async () => {

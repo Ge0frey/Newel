@@ -1,12 +1,13 @@
 """F1, F3, F4, F8: three whole rounds, from the draw to the weights, and the check anyone can run."""
 
+import datetime as dt
 import time
 
 import numpy as np
 import pytest
 from conftest import DAYS
 
-from newel import rescore, sealed, validator
+from newel import forecast, miner, rescore, rounds, sealed, validator
 from newel.buoys import draw
 from newel.chain import ChainError
 from newel.clock import iso
@@ -45,6 +46,29 @@ def test_after_three_rounds_only_honest_miners_have_weight(three_rounds):
     assert cards["Copier"]["cheat"] and cards["Gambler"]["cheat"]
     assert cards["Copier"]["share"] == cards["Gambler"]["share"] == 0
     assert all(c["team"] and len(c["gains"]) == 3 for c in cards.values())
+
+
+def test_the_ranking_is_what_the_rounds_published(three_rounds):
+    """F9.1: the miners page is filled from this list alone."""
+    graded = [doc for _, doc in three_rounds.docs]
+    ranking = three_rounds.store["miners"]["ranking"]
+    assert ranking["rounds"] == [doc["id"] for doc in graded]
+    told = [{m["hotkey"]: m for m in doc["miners"]} for doc in graded]
+    for card in ranking["miners"]:
+        assert card["gains"] == [t[card["hotkey"]]["gain"] for t in told]
+        assert card["gains"] == told[-1][card["hotkey"]]["gains"]
+        assert card["share"] == told[-1][card["hotkey"]]["weight"]
+        assert card["share"] == pytest.approx(
+            three_rounds.chain.weights(graded[-1]["validator"]).get(card["hotkey"], 0)
+        )
+    assert [card["name"] for card in ranking["miners"]] == [
+        "Good",
+        "Simple",
+        "Copier",
+        "Gambler",
+    ]  # the last two earn 0
+    shares = [card["share"] for card in ranking["miners"]]
+    assert shares[0] > shares[1] > shares[2] == shares[3] == 0
 
 
 def test_every_file_of_a_round_shows_its_fingerprint_before_the_buoys_have_drifted(three_rounds):
@@ -215,6 +239,7 @@ def test_one_changed_byte_is_found_and_named(three_rounds):
     ("what", "named"),
     [
         ("gain", "published"),
+        ("crowd", "payment shared by 1, published 2"),
         ("weight", "weights: Good"),
         ("buoys", "buoys: 49 of 50"),
         ("question", "question: was CHANGED"),
@@ -228,6 +253,8 @@ def test_a_validator_that_lies_is_caught(three_rounds, what, named):
     doc = copy.deepcopy(three_rounds.docs[2][1])
     if what == "gain":
         doc["miners"][0]["gain"] += 0.05
+    elif what == "crowd":
+        doc["miners"][0]["crowd"] = 2
     elif what == "weight":
         three_rounds.chain.rows.append((10**6, doc["validator"], {three_rounds.key["gambler"]: 1.0}))
         doc["weights_block"] = 10**6
@@ -298,6 +325,29 @@ def test_files_that_break_the_rules_count_as_missing(world):
     assert "handed in by" in by["Copier"]["note"] and by["Copier"]["gain"] is None
     assert by["Good"]["gain"] > 0
     assert check(world, doc)[0] == rescore.MATCHES
+
+
+def test_two_accounts_with_one_model_split_a_payment_in_a_whole_round(world):
+    """The second account draws its own offsets and hands in on time, like anyone else."""
+
+    def twin(w, doc):
+        day, ids, closes = doc["id"], rounds.ids(doc["question"]), dt.datetime.fromtimestamp(0, dt.UTC)
+        _, lines = forecast.outlook(rounds.tracks(doc["question"]), w.t0)
+        paths = miner.round_paths("good", lines, w.miners.spread, None, None)
+        locked = sealed.lock(sealed.pack(day, w.key["simple"], ids, paths), closes)
+        w.store["files"][day, w.key["simple"]] = locked
+        w.chain.post(w.wallets["simple"], sealed.note(day, locked))
+
+    _, doc = world.play(DAYS[0], twin)
+    by = {m["name"]: m for m in doc["miners"]}
+    assert by["Good"]["fingerprint"] != by["Simple"]["fingerprint"]
+    assert {n: (m["crowd"], m["crowds"]) for n, m in by.items()} == {
+        "Good": (2, [2]), "Simple": (2, [2]), "Copier": (1, [1]), "Gambler": (1, [1]),
+    }  # fmt: skip
+    code, said = check(world, doc)
+    assert code == rescore.MATCHES and said.count("payment shared by 2 near-copies") == 2, said
+    cards = {c["name"]: c["crowd"] for c in world.store["miners"]["ranking"]["miners"]}
+    assert cards == {"Good": 2, "Simple": 2, "Copier": 1, "Gambler": 1}
 
 
 def test_when_nobody_beats_the_free_model_the_owner_gets_all_the_weight(world):
