@@ -1,6 +1,7 @@
-import { EARLIER_H, sightingProblem } from '../../shared/incident';
-import type { Point } from '../../shared/types';
-import { moment } from './format';
+import { distance } from '../../shared/geo';
+import { EARLIER_H, sightingProblem, tooFarApart } from '../../shared/incident';
+import type { Point, Sighting } from '../../shared/types';
+import { moment, span } from './format';
 import { inland } from './land';
 
 const HOUR = 3600_000;
@@ -32,3 +33,17 @@ export const earlyEnough = (newest: number, earlier: number) => {
   const gap = (newest - earlier) / HOUR;
   return gap >= EARLIER_H[0] && gap <= EARLIER_H[1];
 };
+
+/** Why a question was turned away for now, or nothing when it failed for another reason. */
+export function fullText(problem: unknown): string {
+  const { status, message } = problem as { status?: number; message?: string };
+  if (status !== 429) return '';
+  return message?.includes('today') ? 'Newel has had too many questions today. Treat it as arriving now.' : 'Newel has had too many questions. Wait a minute.';
+}
+
+/** What to fix when two sightings can't be of the same drifting object, or nothing. */
+export function apartFix(a: Sighting, b: Sighting): string {
+  if (!tooFarApart(a, b)) return '';
+  const time = span(Math.abs(Date.parse(a.at) - Date.parse(b.at)) / 60_000);
+  return `The two are ${Math.round(distance(a, b)).toLocaleString('en')} km apart in ${time}. Nothing drifts that fast.`;
+}

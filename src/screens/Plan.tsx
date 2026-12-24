@@ -126,92 +126,90 @@ export function PlanPage({ id }: { id: string }) {
             )}
           </div>
         </div>
-        <div className="plan paper">
-          {incident && plan && (
-            <>
-              {outdated && (
-                <p className="outdated deep" role="alert">
-                  <b>It has been seen again since this was approved.</b> <Link to={back}>Check the new deadline</Link>
+        {incident && plan && (
+          <div className="plan paper">
+            {outdated && (
+              <p className="outdated deep" role="alert">
+                <b>It has been seen again since this was approved.</b> <Link to={back}>Check the new deadline</Link>
+              </p>
+            )}
+            <div className="until">
+              {answer?.kind === 'deadline' ? (
+                <>
+                  <p>
+                    Keep it from {place} until{answer.at_least && ' at least'}
+                  </p>
+                  <p className="disp big">
+                    {local!.long} {local!.hm}
+                  </p>
+                  <p>
+                    9 in 10. {clock}
+                  </p>
+                </>
+              ) : answer?.kind === 'not_before' ? (
+                <>
+                  <p>Not expected at {place} before</p>
+                  <p className="disp big">
+                    {local!.long} {local!.hm}
+                  </p>
+                  <p>
+                    {clock}
+                  </p>
+                </>
+              ) : (
+                <>
+                  <p>Keep it from {place}</p>
+                  <p className="disp big">Act now</p>
+                  <p>Newel couldn’t promise a time.</p>
+                </>
+              )}
+            </div>
+            <div className="orders">
+              <p className="lbl">Orders</p>
+              <ol>
+                {plan.boats.map((b) => {
+                  const by = b.order_by && moment(Date.parse(b.order_by), zone);
+                  return (
+                    <li key={b.id}>
+                      {by ? 'Order' : 'Send'} <b>{b.name}</b> {by ? 'by' : ''} <b>{by ? `${by.day} ${by.hm}` : 'now'}</b>
+                      <small>
+                        {b.base}, {b.knots} kn, ready in {b.ready} h{b.crosses_land ? '. Straight route crosses land' : ''}
+                      </small>
+                    </li>
+                  );
+                })}
+              </ol>
+            </div>
+            <div className="facts">
+              <p>
+                <b>{earlier ? 'Seen twice,' : 'Seen once,'}</b> last at {position(newest!.lat, newest!.lon, 2)}, {seen!.long} {seen!.hm}.
+              </p>
+              {(incident.example || plan.boats.some((b) => b.sample)) && (
+                <p>
+                  {incident.example && 'Example incident. '}
+                  {plan.boats.some((b) => b.sample) && 'Sample boats, invented. '}
+                  {incident.clock && 'A replay: its clock stands still.'}
                 </p>
               )}
-              <div className="until">
-                {answer?.kind === 'deadline' ? (
-                  <>
-                    <p>
-                      Keep it from {place} until{answer.at_least && ' at least'}
-                    </p>
-                    <p className="disp big">
-                      {local!.long} {local!.hm}
-                    </p>
-                    <p>
-                      9 in 10. {clock}
-                    </p>
-                  </>
-                ) : answer?.kind === 'not_before' ? (
-                  <>
-                    <p>Not expected at {place} before</p>
-                    <p className="disp big">
-                      {local!.long} {local!.hm}
-                    </p>
-                    <p>
-                      {clock}
-                    </p>
-                  </>
-                ) : (
-                  <>
-                    <p>Keep it from {place}</p>
-                    <p className="disp big">Act now</p>
-                    <p>Newel couldn’t promise a time.</p>
-                  </>
-                )}
-              </div>
-              <div className="orders">
-                <p className="lbl">Orders</p>
-                <ol>
-                  {plan.boats.map((b) => {
-                    const by = b.order_by && moment(Date.parse(b.order_by), zone);
-                    return (
-                      <li key={b.id}>
-                        {by ? 'Order' : 'Send'} <b>{b.name}</b> {by ? 'by' : ''} <b>{by ? `${by.day} ${by.hm}` : 'now'}</b>
-                        <small>
-                          {b.base}, {b.knots} kn, ready in {b.ready} h{b.crosses_land ? '. Straight route crosses land' : ''}
-                        </small>
-                      </li>
-                    );
-                  })}
-                </ol>
-              </div>
-              <div className="facts">
+              {passed && (
                 <p>
-                  <b>{earlier ? 'Seen twice,' : 'Seen once,'}</b> last at {position(newest!.lat, newest!.lon, 2)}, {seen!.long} {seen!.hm}.
+                  Approved by the {plan.role} at {approved!.hm}, {approved!.long} {approved!.date} {approved!.month}.
                 </p>
-                {(incident.example || plan.boats.some((b) => b.sample)) && (
-                  <p>
-                    {incident.example && 'Example incident. '}
-                    {plan.boats.some((b) => b.sample) && 'Sample boats, invented. '}
-                    {incident.clock && 'A replay: its clock stands still.'}
-                  </p>
-                )}
-                {passed && (
-                  <p>
-                    Approved by the {plan.role} at {approved!.hm}, {approved!.long} {approved!.date} {approved!.month}.
-                  </p>
-                )}
-                <p>Prototype, not for real emergencies. Tested on buoys, not containers.</p>
-              </div>
-              <div className="acts">
-                <CopyLink />
-                <button type="button" className="btn quiet" onClick={() => window.print()}>
-                  Print
-                </button>
-                <Link className="btn quiet" to={back}>
-                  Back to the deadline
-                </Link>
-                <Link to="/record">How often do these hold?</Link>
-              </div>
-            </>
-          )}
-        </div>
+              )}
+              <p>Prototype, not for real emergencies. Tested on buoys, not containers.</p>
+            </div>
+            <div className="acts">
+              <CopyLink />
+              <button type="button" className="btn quiet" onClick={() => window.print()}>
+                Print
+              </button>
+              <Link className="btn quiet" to={back}>
+                Back to the deadline
+              </Link>
+              <Link to="/record">How often do these hold?</Link>
+            </div>
+          </div>
+        )}
       </main>
     </div>
   );

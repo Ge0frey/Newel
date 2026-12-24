@@ -105,11 +105,12 @@ form.mark .btn[type="submit"] { width: 100%; }
 .boats > header { display: grid; gap: 2px; margin-bottom: var(--space-3); }
 .boats h3, .d3 { font-family: var(--font-display); font-weight: var(--display-weight); font-size: var(--text-xl); letter-spacing: -.03em; line-height: 1.05; }
 .boats > header p, .need { font-size: var(--text-sm); }
-.boat { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0 var(--space-3); border-top: 1px solid var(--hair); padding: var(--space-2) 0 var(--space-3); align-items: center; }
+.boat { display: grid; grid-template-columns: minmax(min-content, 1fr) auto; gap: 0 var(--space-3); border-top: 1px solid var(--hair); padding: var(--space-2) 0 var(--space-3); align-items: center; }
 .pick { display: inline-flex; align-items: center; gap: var(--space-3); min-height: 44px; cursor: pointer; font-size: var(--text-lg); }
 .pick input { width: 24px; height: 24px; margin: 0; flex: none; accent-color: var(--color-act); }
 .pick:has(input:disabled) { cursor: default; }
-.boat .order b { font-family: var(--font-display); font-weight: var(--display-weight); font-size: var(--text-lg); letter-spacing: -.02em; }
+.boat .order { text-align: right; }
+.boat .order b { white-space: nowrap; font-family: var(--font-display); font-weight: var(--display-weight); font-size: var(--text-lg); letter-spacing: -.02em; }
 .boat :is(.from, .reach) { grid-column: 1 / -1; font-size: var(--text-sm); padding-left: 36px; }
 .boat em { font-style: normal; font-weight: 600; display: block; }
 .boat.late .order { color: var(--color-danger); }

@@ -4,7 +4,7 @@ import type { Point, Sighting } from '../../shared/types';
 import { api } from '../lib/api';
 import { fromLocal, moment, ownZone, toLocal, zoneName } from '../lib/format';
 import { navigate, useAddress } from '../lib/router';
-import { afloat, earlyEnough, minute, newestFix, point } from '../lib/sighting';
+import { afloat, apartFix, earlyEnough, fullText, minute, newestFix, point } from '../lib/sighting';
 import { Bar } from '../parts/Bar';
 import { EXAMPLE } from '../lib/example';
 
@@ -100,6 +100,10 @@ export function Mark() {
   if (wantsEarly) {
     if (!early || earlyAt === null) fix.early = 'Give its position and its time.';
     else if (seenAt !== null && !earlyEnough(seenAt, earlyAt)) fix.early = 'It must be 6 to 24 hours older than the first.';
+    else if (object && seenAt !== null && !fix.object) {
+      const apart = apartFix({ ...object, at: minute(seenAt) }, { ...early, at: minute(earlyAt) });
+      if (apart) fix.early = `${apart} Check both positions.`;
+    }
   }
   const ready = object && place && seenAt !== null && !fix.object && !fix.place && !fix.early;
 
@@ -188,7 +192,7 @@ export function Mark() {
       navigate(`/i/${id}`);
     } catch (problem) {
       console.error(problem);
-      setRefused((problem as { status?: number }).status === 429 ? 'Newel has had too many questions. Wait a minute.' : '');
+      setRefused(fullText(problem));
       setSending('failed');
     }
   };

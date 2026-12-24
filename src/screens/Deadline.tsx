@@ -10,7 +10,7 @@ import { fromLocal, moment, ownZone, plural, position, span, zoneName } from '..
 import { runHours, useDrawing, useLoad } from '../lib/hooks';
 import { crossesLand, type Square, squaresNear } from '../lib/land';
 import { Link, navigate } from '../lib/router';
-import { afloat, earlyEnough, minute, newestFix, point } from '../lib/sighting';
+import { afloat, apartFix, earlyEnough, fullText, minute, newestFix, point } from '../lib/sighting';
 import { Bar } from '../parts/Bar';
 import { Legend } from '../parts/Pictures';
 import { Lost } from './Lost';
@@ -89,13 +89,14 @@ const REASONS = {
     `The current here could carry it ${km} km in three days. In water this fast, ${basis === 'one sighting' ? 'one sighting' : 'the free ocean model alone'} isn’t enough for a promise.`,
 };
 
-type View = 'loading' | 'waiting' | 'offline' | 'success' | 'empty' | 'actnow' | 'notbefore' | 'nodata';
+type View = 'loading' | 'waiting' | 'offline' | 'success' | 'empty' | 'passed' | 'actnow' | 'notbefore' | 'nodata';
 const GROUND: Record<View, string> = {
   loading: 'deep',
   waiting: 'deep',
   offline: 'dense',
   success: 'spare',
   empty: 'spare',
+  passed: 'dense',
   actnow: 'dense',
   notbefore: 'paper',
   nodata: 'dense',
@@ -117,7 +118,7 @@ function Plate({ view, incident, list }: { view: View; incident: Incident | null
         <p className="disp say alone">Still waiting</p>
         <p className="when">
           {PATIENCE_S} seconds have passed and {incident!.answered} of {plural(incident!.miners, 'miner')} {incident!.answered === 1 ? 'has' : 'have'}{' '}
-          answered. <Replay>See an example answer</Replay>
+          answered. Until there is an answer, treat it as arriving now. <Replay>See an example answer</Replay>
         </p>
       </>
     );
@@ -153,6 +154,18 @@ function Plate({ view, incident, list }: { view: View; incident: Incident | null
   const there = moment(until, incident!.zone);
   const utc = moment(until);
   const zone = there.long === utc.long && there.hm === utc.hm ? 'UTC' : `Your time (${zoneName(until, incident!.zone)}). ${utc.hm} UTC`;
+  if (view === 'passed')
+    return (
+      <>
+        <p className="disp say">
+          {answer.kind === 'deadline' ? 'This deadline has passed.' : 'This answer has run out.'} <span className="hour act">Act now.</span>
+        </p>
+        <p className="when">
+          It was {there.long} {there.hm}, {span((clockOf(incident!) - until) / 60_000)} ago. If the object has been seen since, add that sighting for a new answer.
+          <small>{zone}</small>
+        </p>
+      </>
+    );
   if (view === 'notbefore')
     return (
       <>
@@ -179,7 +192,7 @@ function Plate({ view, incident, list }: { view: View; incident: Incident | null
           </>
         ) : (
           <>
-            <b className="odds">9 in 10</b> {left > 0 ? `${span(left)} from now` : `This deadline passed ${span(left)} ago`}
+            <b className="odds">9 in 10</b> {span(left)} from now
           </>
         )}
         <small>{zone}</small>
@@ -567,6 +580,7 @@ function AddSighting({ incident, open, setOpen, setIncident }: { incident: Incid
   const [f, setF] = useState(NO_SIGHTING);
   const [dry, setDry] = useState(true);
   const [sending, setSending] = useState<'no' | 'yes' | 'failed' | 'busy'>('no');
+  const [full, setFull] = useState('');
   const first = useRef<HTMLInputElement>(null);
   const zone = incident.zone;
   const now = Date.now();
@@ -593,6 +607,10 @@ function AddSighting({ incident, open, setOpen, setIncident }: { incident: Incid
   if (!fix && at !== null) {
     if (incident.sightings.some((s) => Date.parse(s.at) === at)) fix = 'There is already a sighting at that time.';
     else if (at < newest && !earlyEnough(newest, at)) fix = `An earlier one must be 6 to 24 hours older than the last, which was ${last.day} ${last.hm}.`;
+    else if (where && !fix) {
+      const apart = incident.sightings.map((s) => apartFix(s, { ...where, at: minute(at) })).find(Boolean);
+      if (apart) fix = `${apart} Check this position. If the one before it is wrong, mark the incident again.`;
+    }
   }
   const ready = where !== null && at !== null && !fix;
   const send = async (e: FormEvent) => {
@@ -605,6 +623,7 @@ function AddSighting({ incident, open, setOpen, setIncident }: { incident: Incid
       document.querySelector('.dock .answer')?.scrollIntoView({ block: 'nearest' }); // on a phone the form lies far below it
     } catch (problem) {
       console.error(problem);
+      setFull(fullText(problem));
       setSending(problem instanceof ApiError && problem.status === 409 ? 'busy' : 'failed');
     }
   };
@@ -637,7 +656,7 @@ function AddSighting({ incident, open, setOpen, setIncident }: { incident: Incid
           <p className="fix" role="alert">
             {fix ||
               (sending === 'failed'
-                ? 'It didn’t send. What you typed is still here, so try again.'
+                ? full || 'It didn’t send. What you typed is still here, so try again.'
                 : sending === 'busy'
                   ? 'Someone else added a sighting just now. Reload the page to see it.'
                   : '')}
@@ -714,10 +733,11 @@ export function Deadline({ id }: { id: string }) {
   const answer = incident && currentAnswer(incident);
   const fleet = useMemo(() => [...(incident?.example ? SAMPLE_BOATS : []), ...own], [incident?.example, own]);
   const now = incident ? Math.floor(clockOf(incident) / 60_000) * 60_000 : 0;
+  const passed = Boolean(answer?.until && Date.parse(answer.until) <= now); // no time left: every boat goes at once
   const list = useMemo(() => {
     if (!incident) return [];
     const seen = basis(incident.sightings).newest;
-    const deadline = answer?.kind === 'deadline' ? (Date.parse(answer.until!) - seenAt(incident)) / HOUR : null;
+    const deadline = answer?.kind === 'deadline' && !passed ? (Date.parse(answer.until!) - seenAt(incident)) / HOUR : null;
     const where = middlePath(answer, seen);
     return sortBoats(fleet.map((b) => timing(b, where, (now - seenAt(incident)) / HOUR, deadline)));
   }, [incident, answer, fleet, now]);
@@ -736,13 +756,15 @@ export function Deadline({ id }: { id: string }) {
           : 'loading'
       : answer.kind === 'act_now'
         ? 'actnow'
-        : answer.kind === 'not_before'
-          ? 'notbefore'
-          : answer.kind === 'no_data'
-            ? 'nodata'
-            : list.length && list.every((t) => t.lateBy > 0)
-              ? 'empty'
-              : 'success';
+        : answer.kind === 'no_data'
+          ? 'nodata'
+          : passed
+            ? 'passed'
+            : answer.kind === 'not_before'
+              ? 'notbefore'
+              : list.length && list.every((t) => t.lateBy > 0)
+                ? 'empty'
+                : 'success';
   const settled = view !== 'loading' && view !== 'waiting';
   const canAdd = settled && Boolean(incident && !incident.clock && incident.sightings.length < MAX_SIGHTINGS); // the saved example never changes
   return (
