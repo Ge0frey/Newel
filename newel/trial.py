@@ -3,6 +3,8 @@
     python -m newel.trial seal     draws 100 buoys, forecasts them and writes data/trial/<start>.json with its SHA-256
     python -m newel.trial grade    grades every sealed day whose 72 hours are over
 
+GitHub runs both once a day: .github/workflows/trial.yml.
+
 The rule was fixed before the first result. The promises pass if, for lines straight ahead at 15, 25 and 40 km:
   1. at least 85% of real arrivals came after the promised time, over all days together, and
   2. they were longer than the simple guess ("it keeps going as it has") on at least five of seven days.
@@ -12,6 +14,7 @@ Both count only buoys for which a promise was given.
 import datetime as dt
 import hashlib
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -25,7 +28,7 @@ from .paths import HOURS, along, fan, first_crossing
 from .promise import disagreement, load_margins, promise, weighted_hour
 from .score import DISTANCES
 
-FOLDER = Path(__file__).resolve().parent.parent / "data" / "trial"
+FOLDER = Path(os.environ.get("NEWEL_TRIAL") or Path(__file__).resolve().parent.parent / "data" / "trial")
 SUMS = FOLDER / "SHA256SUMS"
 BUOYS = 100
 MIX = {"24": {"good": 0.6, "seen6": 0.4}, "12": {"seen12": 1.0}, "6": {"seen6": 1.0}, "one": {"free": 1.0}}

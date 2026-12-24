@@ -1,0 +1,46 @@
+name: Seven-day trial
+# Seals one set of promises a day, before its buoys have moved, until seven days are sealed. A day that is missed is made
+# up at the end. The files go to the branch `trial`, so that they don't get in the way of work on `main`.
+on:
+  schedule:
+    - cron: "23 5,11,17,21 * * *" # four chances a day, in UTC; the first one that works counts
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency: trial
+defaults:
+  run:
+    shell: bash # stops at the first error, inside a pipe too
+env:
+  NEWEL_TRIAL: sealed/data/trial
+jobs:
+  seal:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Get the days sealed so far
+        run: |
+          if git ls-remote --exit-code origin refs/heads/trial > /dev/null; then
+            git fetch -q --depth 1 origin trial
+            git worktree add -q -B trial sealed FETCH_HEAD
+          else
+            git worktree add -q -b trial sealed
+          fi
+          ls "$NEWEL_TRIAL"
+      - name: Install
+        run: pipx install -q uv==0.13.16 && uv sync -q --frozen --no-dev
+      - name: Seal today
+        run: |
+          days=$(find "$NEWEL_TRIAL" -name "*.json" | wc -l)
+          if [ "$days" -ge 7 ]; then echo "All seven days are sealed."; exit; fi
+          if ls "$NEWEL_TRIAL/$(date -u +%F)"T*.json 2> /dev/null; then echo "Today is sealed already."; exit; fi
+          uv run --no-sync python -m newel.trial seal
+          cd sealed
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add data/trial
+          git commit -q -m "trial: seal $(date -u +%F)"
+          git push -q origin trial
+      - name: Grade the days that are over
+        run: uv run --no-sync python -m newel.trial grade | tee -a "$GITHUB_STEP_SUMMARY"
