@@ -333,13 +333,21 @@ async function takeFile(request: Request, env: Env, round: string, now: number) 
   if (!row) throw new Refused(404, 'no such round');
   if (!row.opens || !row.closes || now < Date.parse(row.opens) || now >= Date.parse(row.closes))
     throw new Refused(409, 'this round is closed');
-  await env.DB.prepare(
+  const saved = await env.DB.prepare(
     `INSERT INTO files VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
      ON CONFLICT (round, hotkey) DO UPDATE SET nonce = ?3, received = ?4, fingerprint = ?5, signature = ?6, body = ?7
      WHERE excluded.nonce > files.nonce`,
   )
     .bind(round, by.hotkey, by.nonce, iso(now), by.digest, by.signature, body.toBase64())
     .run();
+  if (!saved.meta.changes) {
+    // an upload that was overtaken by a newer one doesn't count; the same one arriving twice does
+    const have = await env.DB.prepare('SELECT nonce, received FROM files WHERE round = ? AND hotkey = ?')
+      .bind(round, by.hotkey)
+      .first<{ nonce: string; received: string }>();
+    if (!have || have.nonce !== by.nonce) throw new Refused(409, 'a newer file is here already');
+    return json({ round, fingerprint: by.digest, received: have.received }, 201);
+  }
   return json({ round, fingerprint: by.digest, received: iso(now) }, 201);
 }
 
