@@ -1,0 +1,204 @@
+"""F1, F3, F4, F8: three whole rounds, from the draw to the weights, and the check anyone can run."""
+
+import time
+
+import numpy as np
+import pytest
+from conftest import DAYS
+
+from newel import rescore, sealed
+from newel.buoys import draw
+from newel.clock import iso
+
+
+def check(world, doc, files=None, **kw):
+    said = []
+    get = (lambda k: files[k]) if files else (lambda k: world.store["files"][doc["id"], k])
+    code = rescore.live(doc, get, world.chain, read=world.feed, random=world.random, out=said.append, **kw)
+    return code, "\n".join(said)
+
+
+def test_the_same_buoys_are_drawn_again_from_the_random_number(three_rounds):
+    for _, doc in three_rounds.docs:
+        asked = doc["question"]
+        assert len(asked["buoys"]) == 50
+        assert draw(asked["reporting"], asked["random"], 50) == [b["id"] for b in asked["buoys"]]
+
+
+def test_a_buoy_that_reports_late_changes_one_place_at_most(three_rounds):
+    asked = three_rounds.docs[0][1]["question"]
+    drawn = [b["id"] for b in asked["buoys"]]
+    without = draw([b for b in asked["reporting"] if b != drawn[7]], asked["random"], 50)
+    assert len(set(drawn) - set(without)) == 1
+    assert len(set(draw([*asked["reporting"], "late"], asked["random"], 50)) & set(drawn)) >= 49
+
+
+def test_after_three_rounds_only_honest_miners_have_weight(three_rounds):
+    v = three_rounds.key
+    row = three_rounds.chain.weights(v["validator"])
+    assert set(row) == {v["good"], v["simple"]}
+    assert row[v["good"]] > row[v["simple"]] > 0
+    assert sum(row.values()) == pytest.approx(1)
+    cards = {c["name"]: c for c in three_rounds.store["miners"]["ranking"]["miners"]}
+    assert cards["Copier"]["cheat"] and cards["Gambler"]["cheat"]
+    assert cards["Copier"]["share"] == cards["Gambler"]["share"] == 0
+    assert all(c["team"] and len(c["gains"]) == 3 for c in cards.values())
+
+
+def test_the_copier_equals_the_free_model_exactly(three_rounds):
+    for _, doc in three_rounds.docs:
+        assert next(m for m in doc["miners"] if m["name"] == "Copier")["gain"] == 0
+
+
+def test_promises_are_public_before_the_buoys_have_drifted_and_never_change(three_rounds):
+    for before, after in three_rounds.docs:
+        assert before["state"] == "drifting"
+        for a, b in zip(before["buoys"], after["buoys"], strict=True):
+            for d, p in a["promises"].items():
+                assert p["state"] in ("waiting", "silent") and p["crossed"] is None
+                assert p["promised"] == b["promises"][d]["promised"]
+
+
+def test_the_first_round_rests_on_the_free_model_and_later_ones_on_paid_miners(three_rounds):
+    paid = [0]
+    for _, doc in three_rounds.docs:
+        assert {len(b["paths"]["along"]) for b in doc["buoys"]} == {20 * max(paid[-1], 1)}
+        paid.append(sum(m["weight"] > 0 for m in doc["miners"]))
+    assert paid[-1] == 2
+
+
+def test_crossings_follow_from_the_published_positions(three_rounds):
+    """F5.2: worked out here from latitude and longitude alone. At the published hour the buoy is on the line, and it
+    hasn't been past it before."""
+    seen = 0
+    for _, doc in three_rounds.docs:
+        for b in doc["buoys"]:
+            p = np.radians(np.array(b["positions"]))
+            north, east = 6371 * (p[:, 0] - p[0, 0]), 6371 * (np.unwrap(p[:, 1]) - p[0, 1]) * np.cos(p[0, 0])
+            a = np.radians(b["bearing"])
+            ahead = north * np.cos(a) + east * np.sin(a)
+            for km, told in b["promises"].items():
+                if told["crossed"] is not None:
+                    seen += 1
+                    assert np.interp(told["crossed"], np.arange(73), ahead) == pytest.approx(int(km), abs=0.15)
+                    assert ahead[: int(told["crossed"]) + 1].max() < int(km) + 0.15
+    assert seen >= 100
+
+
+def test_a_graded_round_can_be_checked_from_public_data(three_rounds):
+    for _, doc in three_rounds.docs:
+        code, said = check(three_rounds, doc)
+        assert code == rescore.MATCHES, said
+        assert "matches the chain" in said
+
+
+def test_a_round_whose_weights_are_still_on_their_way_is_early_not_wrong(three_rounds):
+    doc = {k: v for k, v in three_rounds.docs[2][1].items() if k != "weights_block"}
+    code, said = check(three_rounds, doc)
+    assert code == rescore.TOO_EARLY
+    assert "not on the chain yet" in said and "does not match" not in said
+
+
+def test_rounds_that_are_ready_together_each_get_their_own_weights(world, monkeypatch):
+    v, chain, order = world.validator, world.chain, []
+
+    def grade(doc):
+        order.append(doc["id"])
+        v.store.save({**doc, "state": "graded", "graded": iso(time.time() / 3600), "miners": []})
+        v.weighed = 0
+
+    for name, does in {
+        "due": lambda: None,
+        "grade": grade,
+        "publish": lambda d: None,
+        "introduce": lambda b: None,
+    }.items():
+        monkeypatch.setattr(v, name, does)
+    for day in DAYS[:2]:
+        v.store.save({"id": day, "state": "drifting", "start": f"{day}T06:00Z", "closes": f"{day}T09:00Z"})
+    revealed = chain.weights
+    chain.weights = lambda *_: {}  # sent, but the chain doesn't show them yet
+    v.step()
+    v.step()
+    assert order == [DAYS[0]]  # the second round waits
+    chain.weights = revealed
+    v.step()
+    assert "weights_block" in v.store.all()[0] and order == [DAYS[0]]
+    v.step()
+    first, second = v.store.all()
+    assert order == list(DAYS[:2]) and first["weights_block"] < second["weights_block"]
+
+
+def test_one_changed_byte_is_found_and_named(three_rounds):
+    doc = three_rounds.docs[2][1]
+    files = {k: f for (day, k), f in three_rounds.store["files"].items() if day == doc["id"]}
+    good = three_rounds.key["good"]
+    files[good] = files[good][:5000] + bytes([files[good][5000] ^ 1]) + files[good][5001:]
+    code, said = check(three_rounds, doc, files)
+    assert code == rescore.DIFFERS
+    assert "Good" in said and "CHANGED" in said
+
+
+@pytest.mark.parametrize(
+    ("what", "named"),
+    [
+        ("gain", "published"),
+        ("weight", "weights: Good"),
+        ("buoys", "buoys: 49 of 50"),
+        ("question", "question: was CHANGED"),
+        ("promise", "promises: 149 of 150"),
+        ("random", "random number: is NOT"),
+    ],
+)
+def test_a_validator_that_lies_is_caught(three_rounds, what, named):
+    import copy
+
+    doc = copy.deepcopy(three_rounds.docs[2][1])
+    if what == "gain":
+        doc["miners"][0]["gain"] += 0.05
+    elif what == "weight":
+        three_rounds.chain.rows.append((10**6, doc["validator"], {three_rounds.key["gambler"]: 1.0}))
+        doc["weights_block"] = 10**6
+    elif what == "buoys":
+        doc["question"]["buoys"][0] = {**doc["question"]["buoys"][0], "id": "b999"}
+    elif what == "question":
+        doc["question"]["buoys"][0]["past"][-1][0] += 0.2
+    elif what == "promise":
+        doc["buoys"][0]["promises"]["25"] = {"state": "kept", "promised": 1.0, "crossed": 2.0, "widen": 1}
+    else:
+        doc["question"]["random"] = "ab" * 32
+    code, said = check(three_rounds, doc)
+    if what == "weight":
+        three_rounds.chain.rows.pop()
+    assert code == rescore.DIFFERS
+    assert named in said.split("does not match:")[1], said
+
+
+def test_files_that_break_the_rules_count_as_missing(world):
+    """A file whose fingerprint isn't on the chain, and someone else's file handed in as one's own."""
+
+    def mischief(w, doc):
+        files, day = w.store["files"], doc["id"]
+        files[day, w.key["simple"]] = files[day, w.key["simple"]] + b"x"
+        stolen = files[day, w.key["good"]]
+        files[day, w.key["copier"]] = stolen
+        w.chain.post(w.wallets["copier"], sealed.note(day, stolen))
+        del files[day, w.key["gambler"]]
+
+    _, doc = world.play(DAYS[0], mischief)
+    by = {m["name"]: m for m in doc["miners"]}
+    assert set(by) == {"Good", "Simple", "Copier"}
+    assert "chain" in by["Simple"]["note"] and by["Simple"]["gain"] is None
+    assert "handed in by" in by["Copier"]["note"] and by["Copier"]["gain"] is None
+    assert by["Good"]["gain"] > 0
+    assert check(world, doc)[0] == rescore.MATCHES
+
+
+def test_when_nobody_beats_the_free_model_the_owner_gets_all_the_weight(world):
+    def only_cheats(w, doc):
+        for who in ("good", "simple"):
+            del w.store["files"][doc["id"], w.key[who]]
+
+    _, doc = world.play(DAYS[0], only_cheats)
+    assert world.chain.weights(world.key["validator"]) == {world.key["validator"]: 1.0}
+    assert check(world, doc)[0] == rescore.MATCHES
