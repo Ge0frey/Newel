@@ -46,6 +46,42 @@ def test_after_three_rounds_only_honest_miners_have_weight(three_rounds):
     assert all(c["team"] and len(c["gains"]) == 3 for c in cards.values())
 
 
+def test_the_site_opens_with_the_kept_promise_in_the_middle(three_rounds):
+    told, doc = three_rounds.store["miners"]["ranking"], three_rounds.docs[2][1]
+    assert told["shown"]["round"]["id"] == doc["id"] and told["block"] == doc["weights_block"]
+    [buoy] = told["shown"]["round"]["buoys"]
+    kept = [b["promises"]["25"] for b in doc["buoys"] if b["promises"]["25"]["state"] == "kept"]
+    spare = sorted(p["crossed"] - p["promised"] for p in kept)
+    mine = buoy["promises"]["25"]
+    assert mine["state"] == "kept" and mine["crossed"] - mine["promised"] == pytest.approx(spare[len(spare) // 2])
+    for card in told["miners"]:
+        assert np.shape(card["sample"]["paths"]["along"]) == (20, 25)
+        assert 0 < card["sample"]["promised"] <= 72
+    assert doc["shares"].keys() == {three_rounds.key["good"]}  # after two rounds Simple was still under the floor
+
+
+def test_ten_replayed_crossings_match_the_buoys_reported_positions(three_rounds):
+    """Worked out from the raw positions with plain spherical trigonometry, sharing no code with the validator."""
+
+    def ahead(start, here, course):
+        """Km travelled along the course, by great circles."""
+        a, b, c, d = np.radians([*start, *here])
+        far = 2 * np.arcsin(np.sqrt(np.sin((c - a) / 2) ** 2 + np.cos(a) * np.cos(c) * np.sin((d - b) / 2) ** 2))
+        way = np.arctan2(np.sin(d - b) * np.cos(c), np.cos(a) * np.sin(c) - np.sin(a) * np.cos(c) * np.cos(d - b))
+        return 6371.0088 * far * np.cos(way - np.radians(course))
+
+    asked = three_rounds.docs[2][1]
+    past = {b["id"]: b["past"][-1] for b in asked["question"]["buoys"]}
+    arrived = [b for b in asked["buoys"] if b["positions"] and b["promises"]["25"]["crossed"]][:10]
+    assert len(arrived) == 10
+    for b in arrived:
+        km = [ahead(past[b["id"]], here, b["bearing"]) for here in b["positions"]]
+        for d in ("15", "25"):
+            i = next(i for i, x in enumerate(km) if x >= int(d))
+            hour = i - 1 + (int(d) - km[i - 1]) / (km[i] - km[i - 1])
+            assert b["promises"][d]["crossed"] == pytest.approx(hour, abs=0.15), b["id"]
+
+
 def test_the_copier_equals_the_free_model_exactly(three_rounds):
     for _, doc in three_rounds.docs:
         assert next(m for m in doc["miners"] if m["name"] == "Copier")["gain"] == 0
@@ -112,7 +148,7 @@ def test_rounds_that_are_ready_together_each_get_their_own_weights(world, monkey
         "due": lambda: None,
         "grade": grade,
         "publish": lambda d: None,
-        "introduce": lambda b: None,
+        "introduce": lambda: None,
     }.items():
         monkeypatch.setattr(v, name, does)
     for day in DAYS[:2]:

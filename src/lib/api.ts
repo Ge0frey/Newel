@@ -1,4 +1,18 @@
-import type { Archive, Incident, Miners, Plan, PlanBoat, Place, Round, Sighting, Status } from '../../shared/types';
+import {
+  type Archive,
+  FIRST_LIVE,
+  type Incident,
+  type Km,
+  type Miners,
+  type Plan,
+  type PlanBoat,
+  type Place,
+  type PromiseRow,
+  type Round,
+  type RoundHead,
+  type Sighting,
+  type Status,
+} from '../../shared/types';
 
 export class ApiError extends Error {
   constructor(
@@ -29,7 +43,10 @@ export interface NewIncident {
   place: Place;
 }
 
+const PAGE = 500; // rows of the record per request
+
 let archive: Promise<Archive> | undefined;
+const rounds = new Map<string, Promise<Round>>();
 export const api = {
   status: () => call<Status>('/api/status'),
   miners: () => call<Miners>('/api/miners'),
@@ -39,7 +56,31 @@ export const api = {
   addSighting: (id: string, value: Sighting) => call<Incident>(`/api/incidents/${id}/sightings`, value),
   approve: (id: string, value: { role: string; answer: number; boats: PlanBoat[] }) =>
     call<Plan>(`/api/incidents/${id}/plan`, value),
-  round: (id: string) => call<Round>(`/api/rounds/${id}`),
+  rounds: () => call<RoundHead[]>('/api/rounds'),
+  /** A live round with all its paths, fetched once per visit. */
+  round: (id: string) => {
+    if (!rounds.has(id)) {
+      const asked = call<Round>(`/api/rounds/${id}`);
+      asked.catch(() => rounds.delete(id));
+      rounds.set(id, asked);
+    }
+    return rounds.get(id)!;
+  },
+  /** Every promise of the live rounds at one distance, without pictures. */
+  promises: async (km: Km) => {
+    const rows: PromiseRow[] = [];
+    for (let more = true; more; ) {
+      const page = await call<{ rows: PromiseRow[] }>(`/api/promises?km=${km}&offset=${rows.length}`);
+      rows.push(...page.rows);
+      more = page.rows.length === PAGE;
+    }
+    return { km, rows };
+  },
+  /** Any round, live or archived. */
+  find: async (id: string): Promise<Round> => {
+    const old = id < FIRST_LIVE && (await api.archive()).rounds.find((r) => r.id === id);
+    return old || api.round(id);
+  },
   /** The eight archived days ship with the site, so they are there even when nothing else is. */
   archive: () =>
     (archive ??= call<Archive>('/archive.json').catch((e) => {

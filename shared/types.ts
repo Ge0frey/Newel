@@ -98,10 +98,19 @@ export interface Round {
   weights_block?: number;
   /** The hotkey that ran the round. Its own locked file holds the free model's paths. */
   validator?: string;
+  free?: { fingerprint: string; received: Iso };
+  /** Whose paths the promises rest on, by the weights in force when the round closed. Nobody's: the free model's. */
+  shares?: Record<string, number>;
   /** What the miners were asked, exactly as it was published. */
   question?: { reporting: string[]; buoys: { id: string; past: [number, number][] }[] };
   note?: string;
 }
+
+/** A round in the list of rounds. */
+export type RoundHead = Pick<Round, 'id' | 'state' | 'start' | 'opens' | 'closes' | 'margin_version' | 'note'>;
+
+/** The first round on testnet. The site ships the days before it, as an archive. */
+export const FIRST_LIVE = '2026-12-24';
 
 /** One line of the record, without its paths. */
 export interface PromiseRow extends Point {
@@ -141,7 +150,8 @@ export interface MinerCard {
 export interface Miners {
   updated: Iso | null;
   rounds: string[];
-  shown: { round: string; buoy: string; km: Km } | null;
+  /** The latest round with only the buoy that the site opens with. */
+  shown: { round: Round; km: Km } | null;
   miners: MinerCard[];
   netuid?: number | null;
   block?: number | null;

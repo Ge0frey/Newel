@@ -148,12 +148,21 @@ export function stage(host: HTMLElement, d: Drift, o: StageOptions): ((hour: num
   const scale = Math.min(W * (narrow ? 0.64 : 0.6), H * 1.25) / Math.max(far, wide * 0.95);
   const x0 = narrow ? W * 0.14 : wide ? W * 0.16 : (W - far * scale) * 0.5;
   const y0 = H * (phone ? 0.42 : 0.46);
+  let lineTop = tile || phone ? 0 : 66;
   if (label) {
-    const y = tile ? 12 : phone ? 12 : 74;
-    const x = x0 + far * scale + (y - y0) * Math.tan(turn);
-    const beside = Math.max(phone ? 16 : 40, Math.min(x + (phone ? 14 : 24), W - label.offsetWidth - 10));
-    label.style.left = `${tile && !phone && W < 620 ? x - label.offsetWidth - 10 : beside}px`;
-    label.style.top = `${y}px`;
+    const put = (y: number) => {
+      const x = x0 + far * scale + (y - y0) * Math.tan(turn);
+      const beside = Math.max(phone ? 16 : 40, Math.min(x + (phone ? 14 : 24), W - label.offsetWidth - 10));
+      label.style.left = `${tile && !phone && W < 620 ? x - label.offsetWidth - 10 : beside}px`;
+      label.style.top = `${y}px`;
+    };
+    put(tile || phone ? 12 : 74);
+    const key = host.querySelector('.key')?.getBoundingClientRect();
+    const own = label.getBoundingClientRect();
+    const left = host.getBoundingClientRect().left + x0 + far * scale;
+    if (key && phone && left < key.right + 8) lineTop = key.bottom - host.getBoundingClientRect().top + 8; // not through its words
+    if (key && own.left < key.right + 8 && own.right > key.left - 8 && own.top < key.bottom && own.bottom > key.top)
+      put(key.bottom - host.getBoundingClientRect().top + 8); // under the legend
   }
   const colors = { ink: css('--color-text'), tones: tones(), trackInk: css('--track'), trackCase: css('--track-case') };
   const words = [...host.querySelectorAll('[data-clear]'), ...(tile ? [] : document.querySelectorAll('.bar'))];
@@ -177,7 +186,7 @@ export function stage(host: HTMLElement, d: Drift, o: StageOptions): ((hour: num
       y0,
       line: d.km,
       turn,
-      lineTop: tile || phone ? 0 : 66,
+      lineTop,
       lineEnd: tile ? 62 : phone ? 66 : 92,
       clear: clearings(canvas, words),
       track: o.bare ? null : track,

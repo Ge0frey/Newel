@@ -59,8 +59,8 @@ export function Stage({ drift, legend, text, hours, opens = false, crossing = fa
     [drift, kind, stop, bare],
   );
   useEffect(() => {
-    hour.current = end;
-    show(end);
+    // a buoy without a track opens at the promised hour: later, its dye may have left the picture
+    show(drift.track || drift.promised === null ? end : Math.min(drift.promised, 72));
     if (opens && !still() && scrollY < 40) play();
     return () => halt.current();
   }, [drift, stop, bare]);
@@ -74,8 +74,8 @@ export function Stage({ drift, legend, text, hours, opens = false, crossing = fa
           <b>KEPT</b> {span(drift.spare)} to spare
         </p>
       )}
-      <Legend title={legend} track />
-      <p className="linelabel">
+      <Legend title={legend} track={drift.track !== null} />
+      <p className="linelabel" data-clear="">
         The line<span>, {drift.km} km out</span>
       </p>
       <div className="scrub" data-clear="">

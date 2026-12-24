@@ -1,4 +1,4 @@
-import type { Fan, Km, Paths, PromiseState, Round, RoundBuoy } from '../../shared/types';
+import type { Fan, Km, Paths, PromiseRow, PromiseState, Round, RoundBuoy } from '../../shared/types';
 import { lerpAt, type Series } from '../dye/plume';
 import { span } from './format';
 
@@ -20,6 +20,8 @@ export interface Drift {
   weights: number[];
   step: number;
   track: Series | null;
+  /** Only the facts so far. The paths and the track come with the whole round. */
+  bare?: boolean;
 }
 
 export const STEP = 3;
@@ -88,7 +90,7 @@ export function driftOf(round: Round, buoy: RoundBuoy, km: Km): Drift {
       state: p.state,
       promised: p.promised,
       crossed: p.crossed,
-      spare: p.promised !== null && p.crossed !== null ? Math.round((p.crossed - p.promised) * 60) : null,
+      spare: spareOf(p),
       ...expand(buoy, p.widen),
       track: buoy.track,
     };
@@ -97,12 +99,29 @@ export function driftOf(round: Round, buoy: RoundBuoy, km: Km): Drift {
   return drift;
 }
 
+const spareOf = (p: Pick<PromiseRow, 'promised' | 'crossed'>) =>
+  p.promised !== null && p.crossed !== null ? Math.round((p.crossed - p.promised) * 60) : null;
+
+/** A line of the live record, before its round has been loaded. */
+export const driftOfRow = (row: PromiseRow, start: number): Drift => ({
+  ...row,
+  archived: false,
+  start,
+  spare: spareOf(row),
+  paths: [],
+  weights: [],
+  step: STEP,
+  track: null,
+  bare: true,
+});
+
 export const crossed = (d: Drift) => d.crossed !== null && d.state !== 'silent';
 
 /** What happened, in a few words. The pieces don't break across lines. */
 export function caption(d: Drift): string[] {
   if (d.state === 'broken') return [`${span(d.spare!)} early`];
   if (d.state === 'kept') return [span(d.spare!), 'to spare'];
+  if (d.state === 'never' && d.bare) return ['Never arrived'];
   if (d.state === 'never') return [`${Math.max(1, Math.round(d.km - (d.track ? d.track[0].at(-1)! : 0)))} km short`];
   if (d.state === 'waiting') return ['Still drifting'];
   if (d.state === 'ungraded') return ['Not graded'];
@@ -111,6 +130,19 @@ export function caption(d: Drift): string[] {
 
 export const replayPath = (d: Pick<Drift, 'round' | 'buoy' | 'km'>, by = '') =>
   `/record/${d.round}/${d.buoy}/${d.km}${by ? `?by=${by}` : ''}`;
+
+/** Whose paths the promise was read from. Until a miner has earned a share of the weights, the free model speaks alone. */
+export function behind(round: Round) {
+  const shares = Object.entries(round.shares ?? {}).sort((a, b) => b[1] - a[1]);
+  const total = shares.reduce((a, [, w]) => a + w, 0);
+  return shares.flatMap(([hotkey, w]) => {
+    const miner = round.miners.find((m) => m.hotkey === hotkey);
+    return miner ? [{ miner, share: w / total }] : [];
+  });
+}
+
+/** 72 hours of drift, and three more for the buoys' reports to arrive. */
+export const dueOf = (r: Pick<Round, 'start'>) => Date.parse(r.start) + 75 * 3600_000;
 
 /** Broken: earliest first. Kept: closest calls first. */
 export const bySpare = (a: Drift, b: Drift) => (a.spare ?? 0) - (b.spare ?? 0) || a.start - b.start || a.buoy.localeCompare(b.buoy);

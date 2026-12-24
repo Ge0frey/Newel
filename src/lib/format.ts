@@ -55,8 +55,21 @@ export function percent(share: number): string {
   return `${v > 0.05 ? '+' : v < -0.05 ? '−' : ''}${Math.abs(v).toFixed(1)}%`;
 }
 
+/** "Sunday 27 December" */
+export const fullDay = (ms: number) => {
+  const t = moment(ms);
+  return `${t.long} ${t.date} ${t.month}`;
+};
+
 const WORDS = ['No', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine', 'Ten'];
 export const inWords = (n: number) => WORDS[n] ?? String(n);
+
+/** "a, b and c" */
+export const listed = (items: string[]) => (items.length < 2 ? items.join() : `${items.slice(0, -1).join(', ')} and ${items.at(-1)}`);
+
+/** Where a block of the test network can be read without trusting this site. */
+export const blockUrl = (block: number) =>
+  `https://polkadot.js.org/apps/?rpc=wss%3A%2F%2Ftest.finney.opentensor.ai%3A443#/explorer/query/${block}`;
 
 export const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 

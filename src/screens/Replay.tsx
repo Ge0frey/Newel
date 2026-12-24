@@ -1,8 +1,8 @@
 import { useMemo, useRef, useState } from 'react';
-import type { Km } from '../../shared/types';
-import { api } from '../lib/api';
-import { bySpare, driftOf, replayPath } from '../lib/drift';
-import { position, span, stamp } from '../lib/format';
+import { FIRST_LIVE, type Km, type MinerCard, type Round } from '../../shared/types';
+import { ApiError, api } from '../lib/api';
+import { behind, bySpare, type Drift, driftOf, driftOfRow, dueOf, replayPath } from '../lib/drift';
+import { blockUrl, fullDay, listed, moment, plural, position, span, stamp } from '../lib/format';
 import { useLoad } from '../lib/hooks';
 import { Link } from '../lib/router';
 import { Bar } from '../parts/Bar';
@@ -34,29 +34,112 @@ function Command({ text }: { text: string }) {
   );
 }
 
-export function Replay({ round: id, buoy: which, km, by }: { round: string; buoy: string; km: Km; by: string }) {
-  const [archive, again] = useLoad(api.archive, []);
-  const round = archive.value?.rounds.find((r) => r.id === id);
-  const buoy = round?.buoys.find((b) => b.id === which);
-  const card = archive.value?.miners.find((m) => m.name.toLowerCase() === by);
-  const isShown = archive.value?.shown.round === id && archive.value.shown.buoy === which;
-  const drift = useMemo(() => {
-    if (!round || !buoy) return null;
-    const whole = driftOf(round, buoy, km);
-    return card && isShown ? minedDrift(whole, card) : whole;
-  }, [round, buoy, km, card, isShown]);
-  const broken = useMemo(
-    () => archive.value?.rounds.flatMap((r) => r.buoys.map((b) => driftOf(r, b, km))).filter((d) => d.state === 'broken').sort(bySpare) ?? [],
-    [archive.value, km],
+const FREE = 'The free ocean model';
+
+/** Every file of a live round, with the moment it came in and the fingerprint that its owner put on the chain. */
+function Sealed({ round, by }: { round: Round; by: string | null }) {
+  const used = by ? [by] : behind(round).map((b) => b.miner.hotkey);
+  const files = [
+    ...(round.free ? [{ ...round.free, name: FREE, hotkey: round.validator ?? '', used: used.length === 0 }] : []),
+    ...round.miners.map((m) => ({ ...m, used: used.includes(m.hotkey) })),
+  ].filter((f) => f.fingerprint);
+  const show = (list: typeof files) => (
+    <ul className="files">
+      {list.map((f) => (
+        <li key={f.hotkey}>
+          {f.name}, {f.received ? `handed in ${moment(Date.parse(f.received)).hm} UTC` : 'handed in on time'}
+          <br />
+          <span className="fp">{f.fingerprint}</span>
+        </li>
+      ))}
+    </ul>
   );
-  if (archive.value && !drift) return <Lost what="No such buoy">Check the link, or</Lost>;
+  const closed = round.closes ? Date.parse(round.closes) : null;
+  const rest = files.filter((f) => !f.used);
+  return (
+    <section>
+      <h3>When it was sealed</h3>
+      <p>
+        Before {closed ? `${moment(closed).hm} UTC on ${fullDay(closed)}` : 'the round closed'}. The file was locked until then, so nobody could
+        read it or change it unseen. Its SHA-256 fingerprint is on the Bittensor test network
+        {round.block ? (
+          <>
+            , readable at <a href={blockUrl(round.block)}>block {round.block}</a>
+          </>
+        ) : null}
+        .
+      </p>
+      {show(files.filter((f) => f.used))}
+      {rest.length > 0 && (
+        <details>
+          <summary>{plural(rest.length, 'other file')} in this round</summary>
+          {show(rest)}
+        </details>
+      )}
+    </section>
+  );
+}
+
+/** Broken promises in the same set as this one: archived days, or live rounds. */
+async function brokenOnes(live: boolean, km: Km): Promise<Drift[]> {
+  if (!live) {
+    const { rounds } = await api.archive();
+    return rounds.flatMap((r) => r.buoys.map((b) => driftOf(r, b, km))).filter((d) => d.state === 'broken');
+  }
+  const [heads, { rows }] = await Promise.all([api.rounds(), api.promises(km)]);
+  const starts = new Map(heads.map((r) => [r.id, Date.parse(r.start)]));
+  return rows.filter((r) => r.state === 'broken' && starts.has(r.round)).map((r) => driftOfRow(r, starts.get(r.round)!));
+}
+
+/** One miner's own forecast. Only the buoy on the miners' page has one per miner. */
+async function minedBy(name: string, live: boolean, id: string, buoy: string) {
+  if (!name) return null;
+  const card = (from: { miners: MinerCard[] }) => from.miners.find((m) => m.name.toLowerCase() === name && m.sample) ?? null;
+  if (!live) {
+    const archive = await api.archive();
+    return archive.shown.round === id && archive.shown.buoy === buoy ? card(archive) : null;
+  }
+  const latest = await api.miners();
+  return latest.shown?.round.id === id && latest.shown.round.buoys[0]?.id === buoy ? card(latest) : null;
+}
+
+export function Replay({ round: id, buoy: which, km, by }: { round: string; buoy: string; km: Km; by: string }) {
+  const live = id >= FIRST_LIVE;
+  const [loaded, again] = useLoad(() => api.find(id), [id]);
+  const [mined] = useLoad(() => minedBy(by, live, id, which), [by, live, id, which]);
+  const [others] = useLoad(() => brokenOnes(live, km), [live, km]);
+
+  const round = loaded.value;
+  const buoy = round?.buoys.find((b) => b.id === which);
+  const card = mined.value ?? null;
+  const drift = useMemo(() => {
+    if (!round || !buoy || mined.state === 'loading') return null;
+    const whole = driftOf(round, buoy, km);
+    return (card && minedDrift(whole, card)) || whole;
+  }, [round, buoy, km, mined.state, card]);
+  const broken = useMemo(() => [...(others.value ?? [])].sort(bySpare), [others.value]);
+  const unknown = loaded.state === 'error' && loaded.error instanceof ApiError && loaded.error.status === 404;
+  if (unknown || (round && !buoy)) return <Lost what="No such buoy">Check the link, or</Lost>;
 
   const place = broken.findIndex((d) => d.round === id && d.buoy === which);
-  const next = broken[(place + 1) % Math.max(1, broken.length)];
+  const next = broken.length > (place < 0 ? 0 : 1) ? broken[(place + 1) % broken.length] : undefined;
+  const drifting = round?.state === 'drifting';
+  const due = round && dueOf(round);
   const at = (h: number | null) => (h === null || !drift ? '' : `${stamp(drift.start, h, true)} UTC`);
   const ground = !drift ? 'deep' : { kept: 'spare', broken: 'dense', silent: 'deep', waiting: 'deep', never: 'paper', ungraded: 'paper' }[drift.state];
   const count = drift?.paths.length ?? 0;
-  const who = card ? (card.cheat ? `The ${card.name}, a cheat` : `The ${card.name} miner`) : 'Good and Simple, mixed by weight';
+  const mix = round ? behind(round) : [];
+  const who = card
+    ? card.cheat
+      ? `The ${card.name}, a cheat`
+      : `The ${card.name} miner`
+    : !live
+      ? 'Good and Simple, mixed by weight'
+      : mix.length > 1
+        ? `${listed(mix.map((m) => `${m.miner.name} (${Math.round(100 * m.share)}%)`))}, mixed by weight`
+        : mix.length
+          ? `The ${mix[0]!.miner.name} miner`
+          : `${FREE}. No miner had earned a share of the weights yet`;
 
   return (
     <div className="app on-desk on-replay">
@@ -69,7 +152,7 @@ export function Replay({ round: id, buoy: which, km, by }: { round: string; buoy
             hours={72}
             crossing
             legend={`Its ${count} possible paths`}
-            text={`${count} possible paths drawn as dye, with the buoy’s real track on top.`}
+            text={`${count} possible paths drawn as dye${drift.track ? ', with the buoy’s real track on top' : ''}.`}
           />
         ) : (
           <div className="stage water" />
@@ -78,7 +161,7 @@ export function Replay({ round: id, buoy: which, km, by }: { round: string; buoy
           <div className={`verdict ${ground}`} aria-live="polite">
             <h2 className="vh">Buoy replay</h2>
             {!drift ? (
-              archive.state === 'error' ? (
+              loaded.state === 'error' ? (
                 <>
                   <p className="disp say words">It didn’t load</p>
                   <p className="by">
@@ -114,6 +197,25 @@ export function Replay({ round: id, buoy: which, km, by }: { round: string; buoy
                   <small>It stayed short of the line for all 72 hours, so this promise is not counted as kept or broken.</small>
                 </p>
               </>
+            ) : drift.state === 'waiting' ? (
+              <>
+                <p className="disp say words">Still drifting</p>
+                <p className="by">
+                  Result due {fullDay(due!)}, {moment(due!).hm} UTC
+                  <small>The forecast is open now that the round has closed. Nobody knows yet whether the promise holds.</small>
+                </p>
+              </>
+            ) : drift.state === 'ungraded' ? (
+              <>
+                <p className="disp say words">Not graded</p>
+                <p className="by">
+                  <small>
+                    {drifting || drift.track
+                      ? 'The free ocean model has no currents for this part of the sea, so there is nothing to grade against.'
+                      : 'The buoy stopped reporting before its 72 hours were over, so nobody knows when it would have crossed.'}
+                  </small>
+                </p>
+              </>
             ) : (
               <>
                 <p className="disp say words">No promise</p>
@@ -129,7 +231,7 @@ export function Replay({ round: id, buoy: which, km, by }: { round: string; buoy
                 <dt>Promised</dt>
                 <dd>{drift.promised === null ? 'No promise' : drift.promised >= 72 ? 'Not within 72 hours' : at(drift.promised)}</dd>
                 <dt>Crossed</dt>
-                <dd>{drift.crossed === null ? 'Not in 72 hours' : at(drift.crossed)}</dd>
+                <dd>{drift.crossed !== null ? at(drift.crossed) : drift.track ? 'Not in 72 hours' : drifting ? 'Not known yet' : 'Not known'}</dd>
                 <dt>Line</dt>
                 <dd>{km} km out, square to the drift</dd>
                 <dt>Started</dt>
@@ -139,15 +241,20 @@ export function Replay({ round: id, buoy: which, km, by }: { round: string; buoy
                 <dt>Forecast by</dt>
                 <dd>{who}</dd>
               </dl>
-              <section>
-                <h3>When it was sealed</h3>
-                <p>
-                  This is an archived test day, so nothing was sealed or put on the chain. A live round shows the time and each file’s fingerprint
-                  here.
-                </p>
-              </section>
+              {live ? (
+                <Sealed round={round!} by={card?.hotkey ?? null} />
+              ) : (
+                <section>
+                  <h3>When it was sealed</h3>
+                  <p>
+                    This is an archived test day, so nothing was sealed or put on the chain. A live round shows the time and each file’s
+                    fingerprint here.
+                  </p>
+                </section>
+              )}
               <section>
                 <h3>Check it on your own computer</h3>
+                {drifting && <p>This works once the round is graded, from {fullDay(due!)}.</p>}
                 <Command text={`newel rescore ${id}`} />
               </section>
               <div className="acts">

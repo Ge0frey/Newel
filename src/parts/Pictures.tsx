@@ -1,7 +1,8 @@
-import { type CSSProperties, Fragment, useRef } from 'react';
+import { type CSSProperties, Fragment, useRef, useState } from 'react';
 import { css } from '../dye/plume';
 import { drawTile } from '../dye/draw';
-import { caption, type Drift, replayPath } from '../lib/drift';
+import { api } from '../lib/api';
+import { caption, type Drift, driftOf, replayPath } from '../lib/drift';
 import { position, stamp } from '../lib/format';
 import { useDrawing } from '../lib/hooks';
 import { Link } from '../lib/router';
@@ -10,6 +11,22 @@ const SAID: Record<string, string> = { broken: 'Broken, ', kept: 'Kept, ', never
 const date = (d: Drift) => stamp(d.start, 0, true).slice(0, -6);
 const nameOf = (d: Drift) =>
   `${SAID[d.state] ?? ''}${caption(d).join(' ')}. Buoy at ${position(d.lat, d.lon)}, ${date(d)}`;
+
+/** A line of the live record says what happened. Its round, with the paths, is fetched once the picture is needed. */
+function useWhole(drift: Drift): [Drift, () => void] {
+  const [whole, setWhole] = useState<Drift | null>(null);
+  const load = () => {
+    api.round(drift.round).then(
+      (round) => {
+        const buoy = round.buoys.find((b) => b.id === drift.buoy);
+        if (buoy) setWhole(driftOf(round, buoy, drift.km));
+      },
+      () => {}, // the words stay
+    );
+  };
+  const mine = whole?.round === drift.round && whole.buoy === drift.buoy && whole.km === drift.km;
+  return [drift.bare && mine ? whole : drift, load];
+}
 
 /** One square of the wall: a promise without words, which are in its link's name. */
 export function Square({ drift }: { drift: Drift }) {
@@ -25,11 +42,13 @@ export function Square({ drift }: { drift: Drift }) {
 }
 
 /** A promise in the record: a picture, what happened, where and when. */
-export function PromiseCard({ drift }: { drift: Drift }) {
+export function PromiseCard({ drift: given }: { drift: Drift }) {
   const ref = useRef<HTMLCanvasElement>(null);
+  const [drift, load] = useWhole(given);
   useDrawing(
     ref,
     () => {
+      if (drift.bare) return load();
       const w = ref.current!.clientWidth;
       drawTile(ref.current!, drift, drift.state === 'broken' ? 'deep' : 'tile', w > 320 ? 6 : w > 170 ? 4 : 3, w > 170 ? 3 : 2);
     },

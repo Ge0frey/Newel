@@ -21,7 +21,8 @@ from .chain import ChainError
 from .clock import UTC, day, hours, iso, now
 from .miners import MINERS
 from .net import Unavailable
-from .promise import load_margins
+from .paths import HOURS, along, first_crossing, turn
+from .promise import load_margins, weighted_hour
 from .score import DISTANCES, ROUNDS_AVERAGED, pay, weights
 from .site import Rejected
 
@@ -29,6 +30,9 @@ FIRST_HOUR, LAST_HOUR = 8, 20  # a round opens at 08:00 UTC, or once the compute
 WAIT_S = 45  # for the miners, before the free model answers alone
 PATIENCE_H = 6  # for one round's weights to show on the chain, before the next round is graded anyway
 WEIGHTS_EVERY_S = 6 * 3600  # weights go stale on the chain after about 16 hours
+LIST_EVERY_S = 1800  # a miner that registers can hand in files once the site has heard of it
+SHOWN_KM = 25  # the home page shows a promise at this distance
+SAMPLES = 12  # and the forecasts of at most this many miners for the same buoy
 
 
 def say(*words):
@@ -70,6 +74,27 @@ def standing(graded):
     return {k: pay(g) for k, g in history.items()}, history
 
 
+def example(doc, files):
+    """The promise that the site opens with, and what each miner had said about that buoy. It is the kept promise in the
+    middle: half of the round's kept promises left more time to spare. None if no promise was kept."""
+    kept = [b for b in doc["buoys"] if b["promises"][str(SHOWN_KM)]["state"] == "kept"]
+    if not kept:
+        return None
+    at = [b["promises"][str(SHOWN_KM)] for b in kept]
+    buoy = kept[sorted(range(len(kept)), key=lambda i: at[i]["crossed"] - at[i]["promised"])[len(kept) // 2]]
+    best = sorted(doc["miners"], key=lambda m: -(m["gain"] if m["gain"] is not None else -9))[:SAMPLES]
+    samples = {}
+    for hotkey in (m["hotkey"] for m in best):
+        paths = files.get(hotkey, {}).get(buoy["id"])
+        if paths is None:
+            continue
+        turned = turn(paths, buoy["bearing"])[:, :, ::3]
+        hour = weighted_hour(first_crossing(along(paths, buoy["bearing"]), SHOWN_KM), np.ones(len(paths)))
+        drawn = {"step": 3, "along": np.round(turned[:, 0], 1).tolist(), "across": np.round(turned[:, 1], 1).tolist()}
+        samples[hotkey] = {"paths": drawn, "promised": round(min(hour, float(HOURS)), 3)}
+    return {"buoy": buoy["id"], "km": SHOWN_KM, "samples": samples}
+
+
 class Validator:
     def __init__(self, chain, wallet, site, store, team=None):
         """team: {hotkey: name in MINERS} for the miners that Newel's team runs, so they can be labelled."""
@@ -77,7 +102,7 @@ class Validator:
         self.me = wallet.hotkey.ss58_address
         self.team = team or {}
         self.margins = load_margins("m1")
-        self.weighed = 0.0
+        self.weighed = self.listed = 0.0
 
     # ---------- rounds ----------
 
@@ -188,6 +213,7 @@ class Validator:
         for m in lines:
             m["weight"] = about["shares"].get(m["hotkey"], 0)
         doc = {**doc, "state": "drifting", "block": block, "miners": lines, "buoys": buoys, "validator": self.me}
+        doc["shares"] = about["shares"]  # whose paths the promises rest on; nobody's: the free model's
         self.store.save(doc)
         self.publish(doc)
         say(f"round {doc['id']}: {len(files)} of {len(lines)} files opened, now drifting")
@@ -213,8 +239,10 @@ class Validator:
             "miners": lines,
             "buoys": buoys,
             "weights": share,
+            "shares": about["shares"],
             "graded": iso(time.time() / 3600),
         }
+        doc["shown"] = example(doc, files)
         self.store.save(doc)
         self.weighed = 0
         self.publish(doc)
@@ -248,7 +276,7 @@ class Validator:
         doc = {**done[-1], "weights_block": block}
         self.store.save(doc)
         self.publish(doc)
-        self.introduce(block)
+        self.introduce()
         say(f"round {doc['id']}: its weights are on the chain at block {block}")
         return True
 
@@ -266,23 +294,33 @@ class Validator:
         parts = [json.dumps(x, separators=(",", ":"), ensure_ascii=False).encode() for x in (head, doc)]
         self.site.call("PUT", f"/api/rounds/{doc['id']}", b"\n".join(parts))
 
-    def introduce(self, block=None):
-        """Tell the site who is registered, how they rank and which subnet this is."""
+    def introduce(self):
+        """Tell the site who is registered, how they rank, which promise to open with and which subnet this is."""
         uids = self.chain.hotkeys()
         graded = self.graded()
         pays, history = standing(graded)
         share = weights(pays, self.me)
+        latest = next((r for r in reversed(graded) if r.get("shown")), None)
+        shown, samples = None, {}
+        if latest:
+            names = ("id", "state", "start", "opens", "closes", "margin_version", "block", "validator", "shares")
+            samples = latest["shown"]["samples"]
+            shown = {"km": latest["shown"]["km"], "round": {k: latest[k] for k in names if k in latest}}
+            shown["round"]["miners"] = latest["miners"]
+            shown["round"]["buoys"] = [b for b in latest["buoys"] if b["id"] == latest["shown"]["buoy"]]
         cards = []
         for hotkey in sorted(set(uids) - {self.me}, key=lambda k: -share.get(k, 0)):
             who = MINERS.get(self.team.get(hotkey))
             card = who or {"name": f"{hotkey[:6]}…{hotkey[-4:]}", "strategy": "", "cheat": False}
-            card = card | {"hotkey": hotkey, "uid": uids[hotkey], "team": bool(who), "sample": None}
+            card = card | {"hotkey": hotkey, "uid": uids[hotkey], "team": bool(who), "sample": samples.get(hotkey)}
             cards.append(card | {"share": round(share.get(hotkey, 0), 6), "gains": history.get(hotkey, [])})
-        ranking = {"updated": iso(now().timestamp() / 3600), "rounds": [r["id"] for r in graded], "shown": None}
+        ranking = {"updated": iso(now().timestamp() / 3600), "rounds": [r["id"] for r in graded], "shown": shown}
+        block = next((r["weights_block"] for r in reversed(graded) if "weights_block" in r), None)
         ranking |= {"miners": cards, "netuid": self.chain.netuid, "block": block}
         self.site.call(
             "PUT", "/api/miners", {"hotkeys": uids, "ranking": ranking, "status": {"netuid": self.chain.netuid}}
         )
+        self.listed = time.time()
 
     # ---------- officers ----------
 
@@ -306,6 +344,8 @@ class Validator:
 
     def step(self):
         """Do whatever the clock asks for, once."""
+        if time.time() - self.listed > LIST_EVERY_S:
+            self.introduce()
         if what := self.due():
             self.open() if what == "open" else self.skip()
         for doc in self.store.all():

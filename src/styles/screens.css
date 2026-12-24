@@ -131,6 +131,7 @@ form.mark .btn[type="submit"] { width: 100%; }
 
 /* ---------- the record ---------- */
 .record { padding: 96px var(--space-6) var(--space-7); }
+.record .soon { max-width: 62ch; padding-bottom: var(--space-5); margin-bottom: var(--space-5); border-bottom: 1px solid var(--hair); }
 .record .total { font-size: clamp(3.6rem, 9vw, 9.5rem); line-height: .84; margin-left: -.03em; white-space: nowrap; }
 .record .total-say { font-size: var(--text-lg); line-height: 1.35; max-width: 56ch; margin: var(--space-4) 0 var(--space-6); }
 .record .total-say small { display: block; font-size: var(--text-md); margin-top: var(--space-2); }
@@ -167,6 +168,8 @@ form.mark .btn[type="submit"] { width: 100%; }
 .rest { display: grid; gap: var(--space-5); align-content: start; }
 .rest h3 { font-size: var(--text-md); font-weight: 600; margin-bottom: var(--space-1); }
 .rest section { border-top: 1px solid var(--hair); padding-top: var(--space-4); }
+.rest .files { display: grid; gap: var(--space-3); margin: var(--space-3) 0; }
+.rest summary { cursor: pointer; min-height: 44px; display: flex; align-items: center; text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 3px; }
 .rest .fp { font-family: var(--font-mono); font-size: var(--text-sm); overflow-wrap: anywhere; }
 
 /* ---------- miners ---------- */
