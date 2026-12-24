@@ -10,7 +10,7 @@ import json
 
 import numpy as np
 
-from .beacon import number_at
+from .beacon import number_at, signature
 from .paths import HOURS, PATHS
 
 UNIT_KM = 0.05  # int16 steps, so a path can reach 1,638 km: far beyond any drift in 72 h
@@ -69,7 +69,9 @@ def lock(plain, opens):
 
 def unlock(locked, opens):
     """Open a locked file. One set to open later than its round closed is refused: its author could have waited to see
-    where the buoys went."""
+    where the buoys went. The key is fetched apart from opening the file, so that a failing network is never taken for a
+    bad file: that raises Unavailable, and the miner keeps its place."""
+    import bittensor_core
     from bittensor import timelock
 
     try:
@@ -78,11 +80,14 @@ def unlock(locked, opens):
         raise BadFile("not a locked file") from e
     if sealed.reveal_round > number_at(opens):
         raise BadFile("locked for longer than the round")
+    if sealed.reveal_round < 1:
+        raise BadFile("locked until a number that never comes")
+    if not sealed.revealed:
+        raise timelock.TimelockNotReady(sealed.reveal_round, sealed.reveal_at, sealed.remaining)
+    key = signature(sealed.reveal_round)
     try:
-        return timelock.decrypt(sealed)
-    except timelock.TimelockNotReady:
-        raise
-    except timelock.TimelockError as e:
+        return bittensor_core.decrypt_with_signature(sealed.ciphertext, key)
+    except Exception as e:  # the compiled part raises plain ValueErrors
         raise BadFile("the lock can't be opened") from e
 
 

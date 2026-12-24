@@ -85,7 +85,10 @@ class Chain:
         if missing:
             raise ChainError(f"not registered: {', '.join(sorted(missing))}")
         intent = self.bt.SetWeights(netuid=self.netuid, weights={uids[k]: v for k, v in shares.items()})
-        return self._done(self.client.execute(intent, wallet), "the weights weren't accepted")
+        try:
+            return self._done(self.client.execute(intent, wallet), "the weights weren't accepted")
+        except self.bt.result.ChainError as e:  # such as: a new validator has to wait 100 blocks
+            raise ChainError(f"the weights weren't sent: {e}") from e
 
     def weights(self, validator, block=None):
         """{hotkey: share} the chain holds for a validator."""

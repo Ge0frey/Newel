@@ -17,6 +17,7 @@ import numpy as np
 from . import beacon, rounds, sealed
 from .answer import answer, read_rows
 from .buoys import read_feed, reporting
+from .chain import ChainError
 from .clock import UTC, day, hours, iso, now
 from .miners import MINERS
 from .net import Unavailable
@@ -333,7 +334,7 @@ class Validator:
                     job()
                 except Exception as e:  # noqa: BLE001 - a service outlives any single failure, and says what it was
                     say(f"{job.__name__} failed and will be tried again: {type(e).__name__}: {e}")
-                    if not isinstance(e, (Unavailable, Rejected)):
+                    if not isinstance(e, (Unavailable, Rejected, ChainError)):
                         traceback.print_exc()
                     time.sleep(pause)
                 time.sleep(pause)

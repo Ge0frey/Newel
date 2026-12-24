@@ -45,6 +45,14 @@ def date(text):
     return text
 
 
+def miner(text):
+    from .miners import MINERS
+
+    if text not in MINERS:
+        raise argparse.ArgumentTypeError(f"no miner is called {text!r}; there are {', '.join(MINERS)}")
+    return text
+
+
 def main(argv=None):
     from .miners import MINERS
 
@@ -55,7 +63,7 @@ def main(argv=None):
     one.add_argument("--files", help="a folder with the miners' files, instead of downloading them")
     commands.add_parser("validator", help="run the validator")
     some = commands.add_parser("miners", help="run the team's miners")
-    some.add_argument("who", nargs="*", default=list(MINERS), choices=[*MINERS, []])
+    some.add_argument("who", nargs="*", type=miner, help=f"any of {', '.join(MINERS)}; all of them if none is named")
     args, s = parser.parse_args(argv), settings()
 
     if args.command == "rescore":
@@ -92,7 +100,7 @@ def main(argv=None):
 
         if not s["validator"]:
             parser.error("NEWEL_VALIDATOR_HOTKEY is missing: the validator's public address")
-        wallets = {who: wallet(s["wallet"], who) for who in args.who}
+        wallets = {who: wallet(s["wallet"], who) for who in args.who or MINERS}
         sites = {who: Site(s["url"], w.hotkey, s["validator"]) for who, w in wallets.items()}
         Miners(chain, wallets, sites, s["state"] / "miners").run()
     return 0
