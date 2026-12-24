@@ -214,6 +214,8 @@ class Validator:
             m["weight"] = about["shares"].get(m["hotkey"], 0)
         doc = {**doc, "state": "drifting", "block": block, "miners": lines, "buoys": buoys, "validator": self.me}
         doc["shares"] = about["shares"]  # whose paths the promises rest on; nobody's: the free model's
+        locked, received = self.site.file(doc["id"], self.me)
+        doc["free"] = {"fingerprint": sealed.fingerprint(locked), "received": received}
         self.store.save(doc)
         self.publish(doc)
         say(f"round {doc['id']}: {len(files)} of {len(lines)} files opened, now drifting")

@@ -98,6 +98,7 @@ export interface Round {
   weights_block?: number;
   /** The hotkey that ran the round. Its own locked file holds the free model's paths. */
   validator?: string;
+  /** The free model's file. */
   free?: { fingerprint: string; received: Iso };
   /** Whose paths the promises rest on, by the weights in force when the round closed. Nobody's: the free model's. */
   shares?: Record<string, number>;

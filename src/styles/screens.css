@@ -154,7 +154,7 @@ form.mark .btn[type="submit"] { width: 100%; }
 .grp .more { margin-top: var(--space-5); }
 .grp .none { max-width: 56ch; }
 .note { padding: var(--space-5) 0 0; font-size: var(--text-lg); }
-.note .big { font-size: var(--text-2xl); margin-bottom: var(--space-3); }
+.record .big { font-size: var(--text-2xl); margin-bottom: var(--space-3); }
 
 /* ---------- one buoy, replayed ---------- */
 .verdict .say { font-size: calc(var(--text-hour) * .62); line-height: .88; letter-spacing: -.045em; margin-left: -.03em; white-space: nowrap; }

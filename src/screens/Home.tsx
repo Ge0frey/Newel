@@ -2,7 +2,7 @@ import { useMemo, useRef } from 'react';
 import { drawApart, clearings, drawStill } from '../dye/draw';
 import { api } from '../lib/api';
 import { behind, bySpare, type Drift, driftOf, driftOfRow } from '../lib/drift';
-import { fullDay, inWords, moment, percent, plural, position, span } from '../lib/format';
+import { fullDay, inWords, moment, percent, position, some, span } from '../lib/format';
 import { useDrawing, useLoad } from '../lib/hooks';
 import { Link } from '../lib/router';
 import { type Shown, useShown } from '../lib/shown';
@@ -167,7 +167,7 @@ function Body({ shown }: { shown: Shown }) {
                   ? 'None came early. '
                   : `${broken.length === 1 ? 'This one' : `These ${inWords(broken.length).toLowerCase()}`} came early. The bigger the picture, the earlier the buoy arrived. `}
                 {live
-                  ? `That is ${plural(loaded.value!.rounds, 'live round')}, with every forecast locked before the buoys had drifted. `
+                  ? `The arrivals come from ${some(loaded.value!.rounds, 'live round')}, with every forecast locked before the buoys had drifted. `
                   : 'All of them are archived test days. '}
                 <Link to="/record">See every promise</Link>
               </p>

@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react';
 import { DISTANCES, type Km, type PromiseState, type Round, type RoundHead } from '../../shared/types';
 import { api } from '../lib/api';
 import { bySpare, type Drift, driftOf, driftOfRow, dueOf } from '../lib/drift';
-import { fullDay, listed, moment, plural } from '../lib/format';
+import { fullDay, listed, moment, plural, some } from '../lib/format';
 import { useLoad } from '../lib/hooks';
 import { Bar } from '../parts/Bar';
 import { Broken, PromiseCard } from '../parts/Pictures';
@@ -89,10 +89,9 @@ export function Record() {
         <h2 className="vh">Every promise</h2>
         {old && settled && !graded && due && (
           <p className="soon">
-            <b>First live results on {due}.</b> {plural(drifting.length, 'round')} on the Bittensor test network {drifting.length === 1 ? 'is' : 'are'} still
-            drifting.{' '}
+            <b>First live results on {due}.</b> The buoys of {some(drifting.length, 'round')} on the Bittensor test network are still drifting.{' '}
             <button type="button" className="link" onClick={() => setDay(LIVE)}>
-              See its promises
+              See the promises
             </button>
           </p>
         )}
@@ -115,7 +114,7 @@ export function Record() {
                 </small>
               ) : (
                 <small>
-                  {list.length} real buoys in {single ? 'one live round' : plural(live.length, 'live round')}, each {km} km from its line:{' '}
+                  {list.length} real buoys in {some(single ? 1 : live.length, 'live round')}, each {km} km from its line:{' '}
                   {listed(
                     [
                       came && `${came} arrived`,
@@ -158,7 +157,7 @@ export function Record() {
                 <select value={day} onChange={(e) => setDay(e.currentTarget.value)}>
                   {live.length > 0 && (
                     <optgroup label="Live on testnet">
-                      <option value={LIVE}>All {live.length} live</option>
+                      <option value={LIVE}>All live</option>
                       {live.map((r) => (
                         <option key={r.id} value={r.id}>
                           {dayOf(r)}

@@ -71,6 +71,9 @@ export const listed = (items: string[]) => (items.length < 2 ? items.join() : `$
 export const blockUrl = (block: number) =>
   `https://polkadot.js.org/apps/?rpc=wss%3A%2F%2Ftest.finney.opentensor.ai%3A443#/explorer/query/${block}`;
 
+/** "one live round", "3 live rounds" */
+export const some = (n: number, one: string, many = `${one}s`) => (n === 1 ? `one ${one}` : `${n} ${many}`);
+
 export const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
 /** "Thu 8 Oct 16:43", or without the date. For the record: UTC. */

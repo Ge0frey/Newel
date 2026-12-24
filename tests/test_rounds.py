@@ -46,6 +46,17 @@ def test_after_three_rounds_only_honest_miners_have_weight(three_rounds):
     assert all(c["team"] and len(c["gains"]) == 3 for c in cards.values())
 
 
+def test_every_file_of_a_round_shows_its_fingerprint_before_the_buoys_have_drifted(three_rounds):
+    """The free model's file too: until a miner has earned a share, the promises rest on it."""
+    for drifting, graded in three_rounds.docs:
+        files = {
+            k: sealed.fingerprint(f) for (day, k), f in three_rounds.store["files"].items() if day == drifting["id"]
+        }
+        shown = {m["hotkey"]: m["fingerprint"] for m in drifting["miners"]}
+        assert files == shown | {drifting["validator"]: drifting["free"]["fingerprint"]}
+        assert graded["free"] == drifting["free"]
+
+
 def test_the_site_opens_with_the_kept_promise_in_the_middle(three_rounds):
     told, doc = three_rounds.store["miners"]["ranking"], three_rounds.docs[2][1]
     assert told["shown"]["round"]["id"] == doc["id"] and told["block"] == doc["weights_block"]
