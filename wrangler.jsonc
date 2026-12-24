@@ -9,9 +9,9 @@
     "run_worker_first": ["/api/*"]
   },
   "d1_databases": [
-    { "binding": "DB", "database_name": "newel", "database_id": "00000000-0000-0000-0000-000000000000", "migrations_dir": "migrations" }
+    { "binding": "DB", "database_name": "newel", "database_id": "1d58533b-34d5-4cd5-870a-aae50872ec70", "migrations_dir": "migrations" }
   ],
   // The validator's public address. Only requests signed by it can write rounds, scores and answers.
-  "vars": { "NEWEL_VALIDATOR_HOTKEY": "" },
+  "vars": { "NEWEL_VALIDATOR_HOTKEY": "5GGfVC5qh9h2RjCJbkf9PeUXNMrJ4KGDb6QEXVvT2TogQwXx" },
   "observability": { "enabled": true }
 }
