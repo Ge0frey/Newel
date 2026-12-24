@@ -9,6 +9,7 @@ from conftest import DAYS
 from newel import rescore, sealed
 from newel.buoys import draw
 from newel.clock import iso
+from newel.net import Unavailable
 
 
 def check(world, doc, files=None, **kw):
@@ -127,6 +128,29 @@ def test_rounds_that_are_ready_together_each_get_their_own_weights(world, monkey
     v.step()
     first, second = v.store.all()
     assert order == list(DAYS[:2]) and first["weights_block"] < second["weights_block"]
+
+
+def test_a_lost_connection_costs_no_miner_its_round(world, monkeypatch):
+    """The validator can't fetch the key: the round stays as it was, and is tried again."""
+    v = world.validator
+
+    def cut(*_):
+        raise Unavailable("no network")
+
+    sent = {}
+    monkeypatch.setattr(sealed, "unlock", cut)
+    monkeypatch.setattr(world.chain, "posted", lambda hotkey, block=None: (sent[hotkey], 1))
+    v.open(world.t0 or 494_000, None, None)
+    doc = v.store.all()[-1]
+    for name in ("good", "simple"):
+        file = b"locked by " + name.encode()
+        world.store["files"][doc["id"], world.key[name]] = file
+        sent[world.key[name]] = sealed.note(doc["id"], file)
+    before = {**doc, "state": "sealed"}
+    v.store.save(before)
+    with pytest.raises(Unavailable):
+        v.reveal(before)
+    assert v.store.all()[-1] == before
 
 
 def test_one_changed_byte_is_found_and_named(three_rounds):

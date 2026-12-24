@@ -20,6 +20,7 @@ from newel.rounds import CLOSES_H
 from newel.site import Rejected
 
 DAYS = ("2026-12-15", "2026-12-16", "2026-12-17")
+SEED = 1
 
 
 @pytest.fixture(scope="session")
@@ -122,6 +123,9 @@ class World:
             {n: Site(self.key[n], self.store) for n in MINERS},
             folder,
         )
+        luck = {n: np.random.default_rng(SEED + i) for i, n in enumerate(MINERS)}  # the same draws in every run
+        drawn = miner.round_paths
+        patch.setattr(miner, "round_paths", lambda who, *given: drawn(who, *given[:-1], luck[who]))
         patch.setattr(
             miner, "now", lambda: SimpleNamespace(timestamp=lambda: (self.t0 + 2.1) * 3600)
         )  # a round's middle
