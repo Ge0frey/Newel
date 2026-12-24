@@ -1,11 +1,10 @@
 import { type FormEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { distance } from '../../shared/geo';
-import { EARLIER_H, sightingProblem } from '../../shared/incident';
 import type { Point, Sighting } from '../../shared/types';
 import { api } from '../lib/api';
 import { fromLocal, moment, ownZone, toLocal, zoneName } from '../lib/format';
-import { inland } from '../lib/land';
 import { navigate, useAddress } from '../lib/router';
+import { afloat, earlyEnough, minute, newestFix, point } from '../lib/sighting';
 import { Bar } from '../parts/Bar';
 import { EXAMPLE } from '../lib/example';
 
@@ -22,11 +21,6 @@ interface Fields {
 }
 const NOTHING: Fields = { olat: '', olon: '', otime: '', pname: '', plat: '', plon: '', elat: '', elon: '', etime: '' };
 
-const value = (s: string) => (s.trim() === '' || Number.isNaN(Number(s)) ? null : Number(s));
-const point = (lat: string, lon: string): Point | null => {
-  const [a, b] = [value(lat), value(lon)];
-  return a === null || b === null ? null : { lat: a, lon: b };
-};
 const text = (n: number) => n.toFixed(2);
 
 export interface Marks {
@@ -96,37 +90,25 @@ export function Mark() {
   const seenAt = fromLocal(f.otime, zone);
   const earlyAt = fromLocal(f.etime, zone);
   const now = Date.now();
-  const iso = (ms: number) => `${new Date(ms).toISOString().slice(0, 16)}Z`;
 
   // ---------- what to fix, beside the field ----------
   const fix = { object: '', place: '', early: '' };
-  if (object) {
-    const problem = sightingProblem({ ...object, at: iso(seenAt ?? now) }, now);
-    if (problem === 'range') fix.object = 'That is not a position. Latitude goes up to 90, longitude up to 180.';
-    else if (problem === 'poles') fix.object = 'Newel doesn’t cover positions beyond 70° north or south.';
-    else if (!dry.object) fix.object = 'That position is on land. Move it to the water.';
-    else if (problem === 'future') fix.object = `That time is in the future. It is now ${moment(now, zone).long} ${moment(now, zone).hm}.`;
-    else if (problem === 'old') fix.object = 'That was more than 24 hours ago. Enter a newer sighting.';
-  }
+  if (object) fix.object = newestFix(object, seenAt, now, zone, dry.object);
   if (place && (Math.abs(place.lat) > 90 || Math.abs(place.lon) > 180)) fix.place = 'That is not a position. Latitude goes up to 90, longitude up to 180.';
   else if (place && !dry.place) fix.place = 'That position is on land. Use the water’s edge.';
   const wantsEarly = f.elat.trim() !== '' || f.elon.trim() !== '' || f.etime !== '';
   if (wantsEarly) {
     if (!early || earlyAt === null) fix.early = 'Give its position and its time.';
-    else if (seenAt !== null) {
-      const gap = (seenAt - earlyAt) / 3600_000;
-      if (gap < EARLIER_H[0] || gap > EARLIER_H[1]) fix.early = 'It must be 6 to 24 hours older than the first.';
-    }
+    else if (seenAt !== null && !earlyEnough(seenAt, earlyAt)) fix.early = 'It must be 6 to 24 hours older than the first.';
   }
   const ready = object && place && seenAt !== null && !fix.object && !fix.place && !fix.early;
 
   // ---------- on land? ----------
   useEffect(() => {
     let current = true;
-    const check = async (p: Point | null, tolerance: number) => !p || Math.abs(p.lat) > 90 || (await inland(p)) <= tolerance;
-    Promise.all([check(object, 1), check(place, 3)]).then(
+    Promise.all([afloat(object, 1), afloat(place, 3)]).then(
       ([o, p]) => current && setDry({ object: o, place: p }),
-      () => {}, // without a coastline nothing is refused here: the miners have no ocean data on land either
+      () => {},
     );
     return () => {
       current = false;
@@ -199,8 +181,8 @@ export function Mark() {
     if (!ready) return;
     setSending('yes');
     setRefused('');
-    const sightings: Sighting[] = [{ ...object, at: iso(seenAt) }];
-    if (wantsEarly) sightings.push({ ...early!, at: iso(earlyAt!) });
+    const sightings: Sighting[] = [{ ...object, at: minute(seenAt) }];
+    if (wantsEarly) sightings.push({ ...early!, at: minute(earlyAt!) });
     try {
       const { id } = await api.create({ example: isExample, zone, sightings, place: { ...place, label: f.pname.trim() || 'The place' } });
       navigate(`/i/${id}`);

@@ -84,7 +84,9 @@ export function PlanPage({ id }: { id: string }) {
   const clock = until === null ? '' : same ? 'UTC' : `Local time (${zoneName(until, zone)}), ${moment(until).hm} UTC`;
   const approved = plan && moment(Date.parse(plan.approved), zone);
   const place = incident?.place.label ?? 'this incident';
-  const { newest, earlier } = incident ? basis(incident.sightings) : { newest: null, earlier: null };
+  const known = incident?.sightings.slice(0, plan?.sightings ?? answer?.sightings) ?? []; // what the plan rests on, no later ones
+  const { newest, earlier } = known.length ? basis(known) : { newest: null, earlier: null };
+  const outdated = Boolean(plan && incident.sightings.length > known.length);
   const seen = newest && moment(Date.parse(newest.at), zone);
 
   return (
@@ -127,6 +129,11 @@ export function PlanPage({ id }: { id: string }) {
         <div className="plan paper">
           {incident && plan && (
             <>
+              {outdated && (
+                <p className="outdated deep" role="alert">
+                  <b>It has been seen again since this was approved.</b> <Link to={back}>Check the new deadline</Link>
+                </p>
+              )}
               <div className="until">
                 {answer?.kind === 'deadline' ? (
                   <>

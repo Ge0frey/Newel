@@ -95,6 +95,13 @@ form.mark .btn[type="submit"] { width: 100%; }
 .answer .when b.odds { margin-right: var(--space-3); }
 .basis { font-size: var(--text-sm); border-bottom: 1px solid var(--hair); }
 .basis ul { display: grid; gap: var(--space-2); }
+.earlier { font-size: var(--text-sm); border-bottom: 1px solid var(--hair); }
+.earlier h3 { font-weight: 600; margin-bottom: var(--space-2); }
+.earlier ol { display: grid; gap: var(--space-2); }
+.dock .lead-col > .resight { padding-block: var(--space-3); border-bottom: 1px solid var(--hair); }
+.resight form { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-3); padding: var(--space-3) 0; }
+.resight form > :is(p, .wide) { grid-column: 1 / -1; }
+.resight form > p { font-size: var(--text-sm); }
 .boats > header { display: grid; gap: 2px; margin-bottom: var(--space-3); }
 .boats h3, .d3 { font-family: var(--font-display); font-weight: var(--display-weight); font-size: var(--text-xl); letter-spacing: -.03em; line-height: 1.05; }
 .boats > header p, .need { font-size: var(--text-sm); }
@@ -120,6 +127,7 @@ form.mark .btn[type="submit"] { width: 100%; }
 .plan-page .title .when { margin-top: var(--space-3); }
 .plan-page .title canvas { position: absolute; left: 0; right: 0; bottom: 0; width: 100%; height: calc(100% - 270px); }
 .plan-page .plan { padding: 88px var(--space-7) var(--space-6); display: grid; gap: var(--space-5); align-content: start; }
+.outdated { padding: var(--space-4); }
 .until .big { font-size: clamp(2.6rem, 5.4vw, 5.2rem); margin: var(--space-2) 0; }
 .until p:last-child { font-size: var(--text-lg); }
 .orders .lbl { margin-bottom: var(--space-2); }

@@ -64,6 +64,7 @@ function Sample({ card, shown, full, archived }: { card: MinerCard; shown: Drift
         <p className="why">
           of the weights, {card.gains.length ? `for ${why} the free model` : 'with no graded round yet'}
           {!paid && mean > 0.0005 && '. Under 2% pays nothing'}
+          {paid && (card.crowd ?? 1) > 1 && `. Its paths nearly match ${plural(card.crowd! - 1, 'other miner')}, so they split one payment`}
         </p>
         <p>
           {card.strategy || 'Another team’s miner.'} {card.cheat && <b>A cheat that we run as a test.</b>}

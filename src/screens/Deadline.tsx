@@ -2,20 +2,22 @@ import { type CSSProperties, type FormEvent, useEffect, useLayoutEffect, useMemo
 import { middlePath, sortBoats, type Timing, timing } from '../../shared/boats';
 import { distance } from '../../shared/geo';
 import { basis } from '../../shared/incident';
-import type { Answer, Boat, Incident, PlanBoat } from '../../shared/types';
+import type { Answer, Boat, Incident, PlanBoat, Point } from '../../shared/types';
 import { sea } from '../dye/sea';
 import { ApiError, api } from '../lib/api';
 import { ownBoats, SAMPLE_BOATS, saveBoats } from '../lib/boats';
-import { moment, ownZone, plural, position, span, zoneName } from '../lib/format';
+import { fromLocal, moment, ownZone, plural, position, span, zoneName } from '../lib/format';
 import { runHours, useDrawing, useLoad } from '../lib/hooks';
 import { crossesLand, type Square, squaresNear } from '../lib/land';
 import { Link, navigate } from '../lib/router';
+import { afloat, earlyEnough, minute, newestFix, point } from '../lib/sighting';
 import { Bar } from '../parts/Bar';
 import { Legend } from '../parts/Pictures';
 import { Lost } from './Lost';
 
 const HOUR = 3600_000;
 const PATIENCE_S = 90;
+const MAX_SIGHTINGS = 8;
 
 /** The answer to the newest question, if there is one yet. */
 export const currentAnswer = (i: Incident): Answer | null => i.answers.find((a) => a.sightings === i.sightings.length) ?? null;
@@ -23,7 +25,8 @@ export const currentAnswer = (i: Incident): Answer | null => i.answers.find((a) 
 /** "Now" for an incident: the saved example's clock stands still. */
 export const clockOf = (i: Incident) => (i.clock ? Date.parse(i.clock) : Date.now());
 
-/** Loads an incident and asks again every few seconds while it waits for an answer. */
+/** Loads an incident and asks again every few seconds while it waits for an answer. After that it looks once a minute:
+ * someone else with the link may add a sighting. */
 export function useIncident(id: string) {
   const [incident, setIncident] = useState<Incident | null>(null);
   const [failed, setFailed] = useState<'no' | 'missing' | 'offline'>('no');
@@ -37,9 +40,12 @@ export function useIncident(id: string) {
       try {
         const got = await api.incident(id);
         if (!current) return;
-        setIncident(got);
+        setIncident((old) => (old && currentAnswer(old) && got.sightings.length === old.sightings.length && got.plan?.approved === old.plan?.approved ? old : got));
         setFailed('no');
-        if (currentAnswer(got)) return;
+        if (currentAnswer(got)) {
+          if (got.clock) return;
+          wait = 60_000;
+        }
       } catch (e) {
         if (!current) return;
         if (e instanceof ApiError && e.status === 404) return setFailed('missing');
@@ -48,12 +54,13 @@ export function useIncident(id: string) {
       }
       timer = setTimeout(ask, wait);
     };
-    void ask();
+    if (waiting) void ask();
+    else timer = setTimeout(ask, 60_000);
     return () => {
       current = false;
       clearTimeout(timer);
     };
-  }, [id]);
+  }, [id, waiting]);
   useEffect(() => {
     const timer = setInterval(() => tick((n) => n + 1), waiting ? 1_000 : 30_000); // minutes, never seconds
     return () => clearInterval(timer);
@@ -396,7 +403,7 @@ function Boats({ incident, view, list, add, setIncident }: { incident: Incident;
   const [role, setRole] = useState('');
   const [land, setLand] = useState<Record<string, boolean>>({});
   const [adding, setAdding] = useState(!list.length);
-  const [sending, setSending] = useState<'no' | 'yes' | 'failed'>('no');
+  const [sending, setSending] = useState<'no' | 'yes' | 'failed' | 'newer'>('no');
   const answer = currentAnswer(incident);
   const timed = view === 'success' || view === 'empty';
   const calm = view === 'notbefore';
@@ -429,12 +436,17 @@ function Boats({ incident, view, list, add, setIncident }: { incident: Incident;
     setSending('yes');
     const boats = chosen.map((t): PlanBoat => ({ ...t.boat, order_by: iso(t.orderBy), reaches: iso(t.meets), crosses_land: land[t.boat.id] ?? false }));
     try {
-      const plan = await api.approve(incident.id, { role: role.trim(), answer: incident.answers.length - 1, boats });
+      const plan = await api.approve(incident.id, { role: role.trim(), answer: answer ? incident.answers.indexOf(answer) : -1, boats });
       setIncident({ ...incident, plan });
       navigate(`/i/${incident.id}/plan`);
     } catch (problem) {
       console.error(problem);
       setSending('failed');
+      if (problem instanceof ApiError && problem.status === 409)
+        api.incident(incident.id).then((i) => {
+          setIncident(i);
+          setSending('newer');
+        }, console.error);
     }
   };
   const samples = list.some((t) => t.boat.sample);
@@ -502,7 +514,11 @@ function Boats({ incident, view, list, add, setIncident }: { incident: Incident;
           Approve plan
         </button>
         <p className="need" role="status">
-          {sending === 'failed' ? 'The plan didn’t save. Your choices are still here, so try again.' : need}
+          {sending === 'newer'
+            ? 'A sighting was added in the meantime. Check the new answer, then approve again.'
+            : sending === 'failed'
+              ? 'The plan didn’t save. Your choices are still here, so try again.'
+              : need}
         </p>
       </div>
     </form>
@@ -511,7 +527,131 @@ function Boats({ incident, view, list, add, setIncident }: { incident: Incident;
 
 // ---------- the screen ----------
 
-function Evidence({ incident, answer }: { incident: Incident; answer: Answer | null }) {
+/** The answers from before the newest sighting. They stay listed, so that everyone can see what changed. */
+function Earlier({ incident, answer }: { incident: Incident; answer: Answer | null }) {
+  const before = incident.answers.map((a, index) => ({ a, index })).filter(({ a }) => a !== answer);
+  if (!before.length) return null;
+  const told = (a: Answer) => {
+    const t = a.until ? moment(Date.parse(a.until), incident.zone) : null;
+    if (a.kind === 'deadline') return `Until ${a.at_least ? 'at least ' : ''}${t!.long} ${t!.hm}`;
+    if (a.kind === 'not_before') return `Not expected before ${t!.long} ${t!.hm}`;
+    return a.kind === 'act_now' ? 'Can’t promise. Act now' : 'No ocean data there';
+  };
+  return (
+    <div className="earlier">
+      <h3>Earlier {before.length === 1 ? 'answer' : 'answers'}</h3>
+      <ol>
+        {before.reverse().map(({ a, index }) => {
+          const seen = moment(Date.parse(basis(incident.sightings.slice(0, a.sightings)).newest.at), incident.zone);
+          return (
+            <li key={index}>
+              <b>{told(a)}</b>, when it was last seen {seen.day} {seen.hm}.
+              {incident.plan?.answer === index && (
+                <>
+                  <br />
+                  <Link to={`/i/${incident.id}/plan`}>The approved plan rests on this one</Link>
+                </>
+              )}
+            </li>
+          );
+        })}
+      </ol>
+    </div>
+  );
+}
+
+const NO_SIGHTING = { lat: '', lon: '', time: '' };
+
+/** A new position, or an earlier one: the miners are asked again, and the answer so far stays listed. */
+function AddSighting({ incident, open, setOpen, setIncident }: { incident: Incident; open: boolean; setOpen: (open: boolean) => void; setIncident: (i: Incident) => void }) {
+  const [f, setF] = useState(NO_SIGHTING);
+  const [dry, setDry] = useState(true);
+  const [sending, setSending] = useState<'no' | 'yes' | 'failed' | 'busy'>('no');
+  const first = useRef<HTMLInputElement>(null);
+  const zone = incident.zone;
+  const now = Date.now();
+  const newest = seenAt(incident);
+  const last = moment(newest, zone);
+  const where: Point | null = point(f.lat, f.lon);
+  const at = fromLocal(f.time, zone);
+  useEffect(() => {
+    if (open) first.current?.focus();
+  }, [open]);
+  useEffect(() => {
+    let current = true;
+    afloat(where, 1).then(
+      (d) => current && setDry(d),
+      () => {},
+    );
+    return () => {
+      current = false;
+    };
+  }, [f.lat, f.lon]);
+
+  let fix = '';
+  if (where) fix = newestFix(where, at !== null && at < newest ? null : at, now, zone, dry); // the age of an older one is checked below
+  if (!fix && at !== null) {
+    if (incident.sightings.some((s) => Date.parse(s.at) === at)) fix = 'There is already a sighting at that time.';
+    else if (at < newest && !earlyEnough(newest, at)) fix = `An earlier one must be 6 to 24 hours older than the last, which was ${last.day} ${last.hm}.`;
+  }
+  const ready = where !== null && at !== null && !fix;
+  const send = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!ready) return;
+    setSending('yes');
+    try {
+      setIncident(await api.addSighting(incident.id, { ...where, at: minute(at) }));
+      setOpen(false);
+      document.querySelector('.dock .answer')?.scrollIntoView({ block: 'nearest' }); // on a phone the form lies far below it
+    } catch (problem) {
+      console.error(problem);
+      setSending(problem instanceof ApiError && problem.status === 409 ? 'busy' : 'failed');
+    }
+  };
+  const input = (name: keyof typeof NO_SIGHTING) => ({
+    name: `new-${name}`,
+    value: f[name],
+    onChange: (e: { currentTarget: HTMLInputElement }) => {
+      setF({ ...f, [name]: e.currentTarget.value });
+      setSending('no');
+    },
+  });
+  return (
+    <details className="resight" open={open} onToggle={(e) => setOpen(e.currentTarget.open)}>
+      <summary>Add a sighting</summary>
+      {open && (
+        <form className={fix ? 'bad' : ''} noValidate autoComplete="off" onSubmit={send}>
+          <p>A newer position, or one from 6 to 24 hours before {last.day} {last.hm}. The miners answer again.</p>
+          <label className="f">
+            Latitude
+            <input ref={first} {...input('lat')} inputMode="decimal" placeholder={basis(incident.sightings).newest.lat.toFixed(2)} />
+          </label>
+          <label className="f">
+            Longitude
+            <input {...input('lon')} inputMode="decimal" placeholder={basis(incident.sightings).newest.lon.toFixed(2)} />
+          </label>
+          <label className="f wide">
+            Time seen, your time ({zoneName(now, zone)})
+            <input {...input('time')} type="datetime-local" />
+          </label>
+          <p className="fix" role="alert">
+            {fix ||
+              (sending === 'failed'
+                ? 'It didn’t send. What you typed is still here, so try again.'
+                : sending === 'busy'
+                  ? 'Someone else added a sighting just now. Reload the page to see it.'
+                  : '')}
+          </p>
+          <button type="submit" className="btn quiet wide" disabled={!ready || sending === 'yes'}>
+            Get a new deadline
+          </button>
+        </form>
+      )}
+    </details>
+  );
+}
+
+function Evidence({ incident, answer, add }: { incident: Incident; answer: Answer | null; add: (() => void) | null }) {
   const [archive] = useLoad(api.archive, []);
   const near = answer && ([15, 25, 40] as const).reduce((a, b) => (Math.abs(b - answer.distance_km) < Math.abs(a - answer.distance_km) ? b : a));
   const held = near && archive.value?.held[answer!.basis === 'one sighting' ? 'one' : 'two'][near];
@@ -538,7 +678,13 @@ function Evidence({ incident, answer }: { incident: Incident; answer: Answer | n
               It rests on <b>{answer.basis}</b>.{' '}
               {answer.basis === 'one sighting' && answer.refusal?.reason !== 'near' && (
                 <>
-                  <Link to={`/adrift?from=${incident.id}`}>Add an earlier one</Link>
+                  {add ? (
+                    <button type="button" className="link" onClick={add}>
+                      Add an earlier one
+                    </button>
+                  ) : (
+                    <Link to={`/adrift?from=${incident.id}`}>Add an earlier one</Link>
+                  )}
                   {answer.refusal ? ' and Newel may be able to promise a time.' : ' and the time is usually later.'}
                 </>
               )}
@@ -564,6 +710,7 @@ function Evidence({ incident, answer }: { incident: Incident; answer: Answer | n
 export function Deadline({ id }: { id: string }) {
   const { incident, failed, setIncident } = useIncident(id);
   const [own, setOwn] = useState<Boat[]>(ownBoats);
+  const [adding, setAdding] = useState(false);
   const answer = incident && currentAnswer(incident);
   const fleet = useMemo(() => [...(incident?.example ? SAMPLE_BOATS : []), ...own], [incident?.example, own]);
   const now = incident ? Math.floor(clockOf(incident) / 60_000) * 60_000 : 0;
@@ -597,6 +744,7 @@ export function Deadline({ id }: { id: string }) {
               ? 'empty'
               : 'success';
   const settled = view !== 'loading' && view !== 'waiting';
+  const canAdd = settled && Boolean(incident && !incident.clock && incident.sightings.length < MAX_SIGHTINGS); // the saved example never changes
   return (
     <div className="app on-desk on-deadline">
       <Bar />
@@ -612,7 +760,9 @@ export function Deadline({ id }: { id: string }) {
             <div className={`answer ${GROUND[view]}`} aria-live="polite">
               <Plate view={view} incident={incident} list={list} />
             </div>
-            {incident && <Evidence incident={incident} answer={answer ?? null} />}
+            {incident && <Earlier incident={incident} answer={answer ?? null} />}
+            {incident && <Evidence incident={incident} answer={answer ?? null} add={canAdd ? () => setAdding(true) : null} />}
+            {incident && canAdd && <AddSighting key={incident.sightings.length} incident={incident} open={adding} setOpen={setAdding} setIncident={setIncident} />}
           </div>
           {incident && settled && <Boats key={incident.id} incident={incident} view={view} list={list} setIncident={setIncident} add={(b) => { const next = [...own, b]; setOwn(next); saveBoats(next); }} />}
         </div>
