@@ -1,0 +1,35 @@
+[project]
+name = "newel"
+version = "0.1.0"
+description = "A Bittensor subnet that says how long until a drifting object arrives, graded by public ocean buoys."
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+  "bittensor==11.3.17",
+  "numpy==2.5.5",
+]
+
+[project.scripts]
+newel = "newel.cli:main"
+
+[dependency-groups]
+dev = ["pytest==9.2.0", "ruff==0.17.8"]
+
+[build-system]
+requires = ["uv_build>=0.13,<0.14"]
+build-backend = "uv_build"
+
+[tool.uv.build-backend]
+module-name = "newel"
+module-root = ""
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+
+[tool.ruff]
+line-length = 120
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP"]
