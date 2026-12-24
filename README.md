@@ -11,17 +11,17 @@ Newel is a prototype and not for real emergencies. It is tested on buoys, not co
 ## What works
 | Part | Status | Proof |
 |---|---|---|
-| Deadline or "act now" for one object and one place | Live. Ten questions on the public site took 4 to 20 seconds. No miner can be paid before the first grading, so until 27 December the free ocean model answers alone, and the page says so | [Mark an incident](https://newel.historiah.workers.dev/adrift), `newel/answer.py`, `tests/test_answer.py` |
+| Deadline or "act now" for one object and one place | Live. Ten questions on the public site took 4 to 20 seconds. No miner can be paid before the first grading, so until 27 December the free ocean model answers alone, and the page says so. A new sighting gives a new answer, and earlier answers stay listed | [Mark an incident](https://newel.historiah.workers.dev/adrift), `newel/answer.py`, `tests/test_answer.py` |
 | Boats that can still make it, and a plan to share | Works. The sample boats are invented and labelled; you can add your own | `shared/boats.ts`, `tests/boats.test.ts` |
 | Daily sealed round on testnet | Live since 24 December 2026. The first round is graded on 27 December | [The round](https://newel.historiah.workers.dev/api/rounds/2026-12-24), `btcli query weights --netuid 773 --network test`, `newel/validator.py`, `tests/test_rounds.py` |
-| Scores and weights | Work over whole rounds on a local chain. The first testnet weights from a graded round are due on 27 December | `newel/score.py`, `tests/test_scoring.py`, `tests/test_chain.py` |
+| Scores and weights | Work over whole rounds on a local chain. Plain copies of one model share one payment. The first testnet weights from a graded round are due on 27 December | `newel/score.py`, `tests/test_scoring.py`, `tests/test_chain.py` |
 | Recomputing a round from public data | Works for archived days and local rounds. The first testnet round can be checked after its grading | `newel rescore`, `newel/rescore.py` |
 | Every promise, broken ones first, with a replay of the real buoy | Works. Until the first grading it shows eight archived days, labelled as such | `src/screens/Record.tsx`, `src/screens/Replay.tsx` |
 
 ## Judging criteria
 | Criterion | What we built | Where to look |
 |---|---|---|
-| Incentive mechanism design | One forecast earns two scores, both counted as the gain over a free ocean model. Files are time-locked, so nobody can copy. Seven cheats are tested, from always answering zero to a hundred lucky copies, and none earns as much as honest work | `newel/score.py`, `newel/sealed.py`, `tests/test_scoring.py`, `tests/test_rounds.py` |
+| Incentive mechanism design | One forecast earns two scores, both counted as the gain over a free ocean model. Files are time-locked, so nobody can copy. Seven cheats are tested, from always answering zero to a hundred lucky copies, and none earns as much as honest work. Ten plain copies of one model together earn what one would | `newel/score.py`, `newel/sealed.py`, `tests/test_scoring.py`, `tests/test_rounds.py` |
 | Technical execution | A validator and four miners run on testnet, and anyone can redo their work with one command | `newel/rounds.py`, `newel/rescore.py`, `worker/index.ts` |
 | Market relevance and commercial potential | A deadline with a public hit rate, not one more map | [The record](https://newel.historiah.workers.dev/record), [Market](#market-and-costs) |
 | Suitability for Bittensor | Better forecasts make the promised time longer, and the ocean is the referee, so outside miners can compete without trusting us | `newel/promise.py`, [Miners](https://newel.historiah.workers.dev/miners) |
@@ -32,8 +32,8 @@ Newel is a prototype and not for real emergencies. It is tested on buoys, not co
 1. **Draw.** Once a day a public random number from [drand](https://drand.love) picks 50 buoys out of about 1,000 that are reporting to NOAA.
 2. **Lock.** Each miner hands in 20 possible paths per buoy for the next 72 hours. The file is encrypted until the round closes, and its SHA-256 goes on the chain.
 3. **Grade.** Three days later each path is compared with where the buoy really went. 80% of the score is for the paths. 20% is for the deadline that they imply, where an hour promised too many costs nine times as much as an hour left unused.
-4. **Pay.** Weights follow the average gain over the last seven rounds. An average under 2% earns nothing, so that a copy of the free model can't be paid by luck. If nobody beats it, all weight goes to the subnet's owner.
-5. **Answer.** For an officer's question, the paid miners' paths are mixed by weight and widened by a margin fixed in advance. The deadline is the hour by which one path in ten has crossed the line. Under 15 km, in fast water, or when the forecasts disagree, there is no deadline: the answer is "act now".
+4. **Pay.** Weights follow the average gain over the last seven rounds. An average under 2% earns nothing, so that a copy of the free model can't be paid by luck. Miners whose paths lie less than 4 km apart on average split one payment. If nobody beats it, all weight goes to the subnet's owner.
+5. **Answer.** For an officer's question, the paid miners' paths are mixed by weight and widened by a margin fixed in advance. The deadline is the hour by which one path in ten has crossed the line. Our miners draw nothing at random for it, so asking again gives the same answer until the ocean data or the weights change. Under 15 km, in fast water, or when the forecasts disagree, there is no deadline: the answer is "act now".
 
 **Start here:** `newel/score.py` (what earns), `newel/promise.py` (what is promised), `newel/rounds.py` (one round as plain arithmetic), `newel/validator.py` (the day), `newel/rescore.py` (the check).
 
@@ -50,7 +50,7 @@ Newel is a prototype and not for real emergencies. It is tested on buoys, not co
 | `scripts/` | A whole round on a local chain, the container's start script, the coastline cutter |
 | `tests/` | Tests for all of it |
 
-Tags in the tests: F1 daily round, F2 scores, F3 weights, F4 the team's miners, F5 record and replay, F6 deadline, F8 rescore.
+Tags in the tests: F1 daily round, F2 scores, F3 weights, F4 the team's miners, F5 record and replay, F6 deadline, F7 boats and plan, F8 rescore, F9 ranking, F10 shared payment, F11 new sightings.
 
 ## Tech stack
 | Part | Technology | Why |
