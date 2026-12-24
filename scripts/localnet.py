@@ -26,8 +26,9 @@ from newel.chain import Chain, ChainError
 from newel.clock import UTC, now
 from newel.miner import Miners
 from newel.miners import MINERS
+from newel.service import say
 from newel.site import Site
-from newel.validator import Store, Validator, say
+from newel.validator import Store, Validator
 
 URL = "http://127.0.0.1:8787"
 STATE = Path("var/localnet")
