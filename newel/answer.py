@@ -64,8 +64,7 @@ def answer(sightings, place, sent, shares, margins=None):
         return out
     rests_on = gap if counted else 0  # the margins for two sightings are tuned on miners that use both
     if not counted:
-        rng = np.random.default_rng(round(t0 * 60))
-        counted, shares = {"": incident_paths("copier", lines, margins["spread_km"], rng)}, {"": 1}
+        counted, shares = {"": incident_paths("copier", lines, margins["spread_km"])}, {"": 1}
     paths = np.concatenate(list(counted.values()))
     weights = np.repeat([shares[k] for k in counted], PATHS).astype(float)
     weights /= weights.sum()

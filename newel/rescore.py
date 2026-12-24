@@ -17,7 +17,7 @@ from .geo import to_km
 from .net import Unavailable, fetch_json
 from .paths import HOURS
 from .promise import load_margins
-from .score import DISTANCES, ROUNDS_AVERAGED, pay, weights
+from .score import DISTANCES, pay, weights
 from .site import Rejected, locked_file
 
 MATCHES, DIFFERS, TOO_EARLY = 0, 1, 2
@@ -116,7 +116,7 @@ def live(doc, get_file, chain, read=read_feed, random=beacon.value, out=print):
     free = np.stack([model[b] for b in ids])
     went = {b: noaa[b] for b in noted if b in noaa}
     again = rounds.scores(asked, about, free, opened, went)
-    gains = {}
+    pays = {}
     for hotkey, m in published.items():
         if m["gain"] is None:
             continue
@@ -124,9 +124,15 @@ def live(doc, get_file, chain, read=read_feed, random=beacon.value, out=print):
             say.line(m["name"], "can't be scored again", False)
             continue
         mine = float(again[hotkey][2])
-        good = abs(mine - m["gain"]) <= SAME_GAIN
-        say.line(m["name"], f"gain {100 * mine:+.2f}%" + ("" if good else f", published {100 * m['gain']:+.2f}%"), good)
-        gains[hotkey] = [*m["gains"][:-1], mine][-ROUNDS_AVERAGED:]
+        crowd, told = again[hotkey][3], m.get("crowd", 1)
+        text = f"gain {100 * mine:+.2f}%"
+        if abs(mine - m["gain"]) > SAME_GAIN:
+            say.line(m["name"], f"{text}, published {100 * m['gain']:+.2f}%", False)
+        elif crowd != told:
+            say.line(m["name"], f"{text}, payment shared by {crowd}, published {told}", False)
+        else:
+            say.line(m["name"], text + (f", payment shared by {crowd} near-copies" if crowd > 1 else ""))
+        pays[hotkey] = pay([*m["gains"][:-1], mine], [*m.get("crowds", [1])[:-1], crowd])
 
     kept = rounds.promises(asked, about, free, opened, about["shares"], margins, went)
     wrong = [
@@ -141,7 +147,7 @@ def live(doc, get_file, chain, read=read_feed, random=beacon.value, out=print):
         "promises", f"{total - len(wrong)} of {total} the same" + (f", not {wrong[0]}" if wrong else ""), not wrong
     )
 
-    share = weights({k: pay(g) for k, g in gains.items()}, me)
+    share = weights(pays, me)
     if "weights_block" not in doc:
         say.line("weights", "not on the chain yet")
         return say.end("matches so far. Check again once its weights are on the chain.") or TOO_EARLY

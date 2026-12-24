@@ -9,8 +9,6 @@ place and time. On the site its clock stands still, and it is labelled as a repl
 import json
 from pathlib import Path
 
-import numpy as np
-
 from .answer import answer
 from .clock import iso, now
 from .miners import incident_paths, middle_lines
@@ -26,8 +24,7 @@ def main():
     t0 = int(now().timestamp() // 3600) - 1
     sightings = [{**SEEN, "at": iso(t0)}]
     lines, _ = middle_lines(sightings)
-    rng = np.random.default_rng(t0)
-    sent = {who: incident_paths(who, lines, load_margins("m1")["spread_km"], rng) for who in SHARES}
+    sent = {who: incident_paths(who, lines, load_margins("m1")["spread_km"]) for who in SHARES}
     given = answer(sightings, PLACE, sent, SHARES)
     asked = iso(t0 + 1 + 10 / 60)
     saved = {"clock": asked, "sightings": sightings, "place": PLACE, "answers": [{**given, "at": asked}]}

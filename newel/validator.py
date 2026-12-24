@@ -67,12 +67,16 @@ class Store:
 
 
 def standing(graded):
-    """({hotkey: pay}, {hotkey: gains, oldest first}) from the graded rounds, oldest first. A missed round is None."""
+    """({hotkey: pay}, {hotkey: gains}, {hotkey: how many near-copies shared each gain}) from the graded rounds, oldest
+    first. A missed round is None."""
     everyone = {m["hotkey"] for r in graded for m in r["miners"]}
     history = {
         k: [next((m["gain"] for m in r["miners"] if m["hotkey"] == k), None) for r in graded] for k in sorted(everyone)
     }
-    return {k: pay(g) for k, g in history.items()}, history
+    shared = {
+        k: [next((m.get("crowd", 1) for m in r["miners"] if m["hotkey"] == k), 1) for r in graded] for k in history
+    }
+    return {k: pay(g, shared[k]) for k, g in history.items()}, history, shared
 
 
 def example(doc, files):
@@ -250,13 +254,15 @@ class Validator:
         got = rounds.scores(doc["question"], about, free, files, went)
         for m in lines:
             if m["hotkey"] in got:
-                m["path_gain"], m["promise_gain"], m["gain"] = (round(float(g), 6) for g in got[m["hotkey"]])
+                m["path_gain"], m["promise_gain"], m["gain"] = (round(float(g), 6) for g in got[m["hotkey"]][:3])
+                m["crowd"] = got[m["hotkey"]][3]
         earlier = [r for r in self.graded() if r["id"] < doc["id"]]
-        pays, history = standing([*earlier, {"miners": lines}])
+        pays, history, shared = standing([*earlier, {"miners": lines}])
         share = weights(pays, self.me)
         for m in lines:
             m["weight"] = round(share.get(m["hotkey"], 0), 6)
             m["gains"] = history[m["hotkey"]][-ROUNDS_AVERAGED:]
+            m["crowds"] = shared[m["hotkey"]][-ROUNDS_AVERAGED:]
         doc = {
             **doc,
             "state": "graded",
@@ -322,7 +328,7 @@ class Validator:
         """Tell the site who is registered, how they rank, which promise to open with and which subnet this is."""
         uids = self.chain.hotkeys()
         graded = self.graded()
-        pays, history = standing(graded)
+        pays, history, shared = standing(graded)
         share = weights(pays, self.me)
         latest = next((r for r in reversed(graded) if r.get("shown")), None)
         shown, samples = None, {}
@@ -333,11 +339,17 @@ class Validator:
             shown["round"]["miners"] = latest["miners"]
             shown["round"]["buoys"] = [b for b in latest["buoys"] if b["id"] == latest["shown"]["buoy"]]
         cards = []
-        for hotkey in sorted(set(uids) - {self.me}, key=lambda k: -share.get(k, 0)):
+
+        def rank(hotkey):  # by share, then by average gain; the hotkey only so that ties keep their order
+            last = [g or 0 for g in history.get(hotkey, [])[-ROUNDS_AVERAGED:]]
+            return -share.get(hotkey, 0), -sum(last), hotkey
+
+        for hotkey in sorted(set(uids) - {self.me}, key=rank):
             who = MINERS.get(self.team.get(hotkey))
             card = who or {"name": f"{hotkey[:6]}…{hotkey[-4:]}", "strategy": "", "cheat": False}
             card = card | {"hotkey": hotkey, "uid": uids[hotkey], "team": bool(who), "sample": samples.get(hotkey)}
-            cards.append(card | {"share": round(share.get(hotkey, 0), 6), "gains": history.get(hotkey, [])})
+            card |= {"share": round(share.get(hotkey, 0), 6), "crowd": shared.get(hotkey, [1])[-1]}
+            cards.append(card | {"gains": history.get(hotkey, [])})
         ranking = {"updated": iso(now().timestamp() / 3600), "rounds": [r["id"] for r in graded], "shown": shown}
         block = next((r["weights_block"] for r in reversed(graded) if "weights_block" in r), None)
         ranking |= {"miners": cards, "netuid": self.chain.netuid, "block": block}

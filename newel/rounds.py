@@ -14,7 +14,7 @@ from .clock import day, hours, iso
 from .geo import bearing, to_km
 from .paths import HOURS, PATHS, along, fan, first_crossing, turn
 from .promise import disagreement, margin, promise, refusal
-from .score import DISTANCES, gain, losses
+from .score import DISTANCES, crowds, gain, losses
 
 BUOYS = 50
 OPENS_H, CLOSES_H, GRADED_H = 2, 3, 75  # hours after the start: the buoy feed runs two to three hours behind
@@ -85,8 +85,9 @@ def drift_km(asked, went):
 
 
 def scores(asked, about, free, files, went):
-    """{hotkey: (paths, promise, both)}: each one's gain over the free model. A buoy that a file leaves out counts as
-    "stays where it is". Buoys that stopped reporting, or that have no ocean data, count for nobody."""
+    """{hotkey: (paths, promise, both, crowd)}: each one's gain over the free model, and how many near-copies share the
+    payment for it. A buoy that a file leaves out counts as "stays where it is". Buoys that stopped reporting, or that
+    have no ocean data, count for nobody."""
     truth = drift_km(asked, went)
     use = [i for i, b in enumerate(ids(asked)) if b in truth and b not in about["no_ocean"]]
     if not use:
@@ -95,7 +96,10 @@ def scores(asked, about, free, files, went):
     real = np.stack([truth[b] for b in names])
     par = losses(np.asarray(free)[use], real)
     still = np.zeros((PATHS, 2, HOURS + 1))
-    return {k: gain(losses(np.stack([f.get(b, still) for b in names]), real), par) for k, f in files.items()}
+    whole = {k: np.stack([f.get(b, still) for b in names]) for k, f in files.items()}
+    got = {k: gain(losses(f, real), par) for k, f in whole.items()}
+    crowd = crowds(whole, {k: g[2] for k, g in got.items()})
+    return {k: (*g, crowd[k]) for k, g in got.items()}
 
 
 def promises(asked, about, free, files, shares, margins, went=None):

@@ -61,8 +61,7 @@ class Miners:
                 self.sent |= {(i["id"], question, who) for who in todo}  # no ocean data there: nothing to say
                 continue
             for who in todo:
-                public = np.random.default_rng(round(t0 * 60))
-                paths = incident_paths(who, lines, self.spread, public if who == "copier" else np.random.default_rng())
+                paths = incident_paths(who, lines, self.spread)
                 try:
                     self.sites[who].call(
                         "POST", f"/api/incidents/{i['id']}/forecasts", {"question": question} | forecast_rows(paths)

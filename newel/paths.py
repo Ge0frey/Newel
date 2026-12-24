@@ -15,6 +15,19 @@ def fan(centre, spread_km, rng):
     return centre[:, None] + z[:, :, :, None] * np.reshape(spread_km, (-1, 1, 1, 1)) * GROWTH
 
 
+def even_fan(centre, spread_km, turned=0.0):
+    """(20, 2, 73): one centre line (2, 73) with the same spread as `fan`, but offsets laid out evenly, not
+    drawn: ten distances that split a bell curve into equal parts, each a golden angle further round, and their mirror
+    images. With only 20 paths, a new draw moves a deadline by hours, and nobody should get two answers to one question.
+    `turned` (radians) keeps two miners' offsets off each other."""
+    n = PATHS // 2
+    far = np.sqrt(-2 * np.log(1 - (np.arange(n) + 0.5) / n))
+    far *= np.sqrt(2 / np.mean(far**2))
+    angle = np.arange(n) * np.pi * (3 - np.sqrt(5)) + turned
+    z = np.stack([far * np.cos(angle), far * np.sin(angle)], 1)
+    return centre + np.concatenate([z, -z])[:, :, None] * spread_km * GROWTH
+
+
 def first_crossing(along, distance):
     """Hours until a series of km along some direction first reaches a distance: between two hourly values it is
     interpolated. 73 or more means not within 72 hours."""

@@ -4,7 +4,7 @@ import numpy as np
 
 from . import forecast
 from .clock import hours
-from .paths import fan
+from .paths import PATHS, even_fan, fan
 
 MINERS = {
     "good": {
@@ -58,10 +58,11 @@ def middle_lines(sightings):
     return {n: line[0] for n, line in lines.items()}, t0
 
 
-def incident_paths(who, lines, spread_km, rng):
-    """(20, 2, 73) km for one object. With a single sighting nobody can correct the model, only follow it."""
+def incident_paths(who, lines, spread_km):
+    """(20, 2, 73) km for one object. With a single sighting nobody can correct the model, only follow it. Nothing here
+    is drawn at random: whoever asks the same question again gets the same answer."""
     name = {"good": "good", "simple": "nudged", "copier": "free", "gambler": "good"}[who]
     if name not in lines:
         name = "free"
     spread = 0 if who == "gambler" else spread_km[{"good": "good", "nudged": "seen6", "free": "free"}[name]]
-    return fan(lines[name][None], spread, rng)[0]
+    return even_fan(lines[name], spread, list(MINERS).index(who) * np.pi / (2 * PATHS))

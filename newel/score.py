@@ -16,6 +16,7 @@ RING_UNITS = np.stack([np.cos(RING), np.sin(RING)])
 RISK = 0.1  # the promise is the hour by which 1 path in 10 has crossed
 PATH_SHARE, PROMISE_SHARE = 0.8, 0.2
 ROUNDS_AVERAGED = 7
+NEAR_KM = 4.0  # on past data, honest strategies lie at least 6.4 km apart, and copies with their own offsets 0 km
 FLOOR = 0.02  # a copy of the free model with its own random offsets strays this far from zero about once in 10,000
 
 
@@ -57,12 +58,30 @@ def gain(mine, free):
     return a, b, PATH_SHARE * a + PROMISE_SHARE * b
 
 
-def pay(gains):
+def crowds(files, gains):
+    """{name: how many miners share its payment}, itself included. Two miners share one when the middles of their paths
+    lie less than 4 km apart on average. The middle is the median: one path thrown far away costs almost nothing, and
+    would move a mean. Only miners that gained something count, so a copy that earns nothing takes nothing from anyone.
+
+    Ten accounts with one model then earn what one would. It isn't proof against an attacker who works at it: on past
+    data, ten accounts that each moved all their paths by 5 km still earned nine payments."""
+    middle = {k: np.median(f[:, :, :, list(CHECK_HOURS)], 1) for k, f in files.items() if gains[k] > 0}
+
+    def near(a, b):
+        return bool(np.linalg.norm(middle[a] - middle[b], axis=1).mean() < NEAR_KM)
+
+    return {k: sum(near(k, other) for other in middle) if k in middle else 1 for k in files}
+
+
+def pay(gains, shared=()):
     """Average gain over the last seven rounds, oldest first. A missed round is None and counts as 0. An average under
-    2% pays nothing: that much can be luck, and many lucky accounts would add up."""
+    2% pays nothing: that much can be luck, and many lucky accounts would add up. `shared` says how many near-copies
+    split each round's gain, where any did."""
     last = [g or 0.0 for g in gains][-ROUNDS_AVERAGED:]
-    average = sum(last) / ROUNDS_AVERAGED
-    return average if average >= FLOOR else 0.0
+    if sum(last) / ROUNDS_AVERAGED < FLOOR:
+        return 0.0
+    by = ([1] * len(last) + list(shared))[-len(last) :]
+    return max(sum(g / n if g > 0 else g for g, n in zip(last, by, strict=True)) / ROUNDS_AVERAGED, 0.0)
 
 
 def weights(pays, owner):
