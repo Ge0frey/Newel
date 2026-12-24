@@ -1,5 +1,6 @@
 import { type CSSProperties, type FormEvent, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { middlePath, sortBoats, type Timing, timing } from '../../shared/boats';
+import { distance } from '../../shared/geo';
 import { basis } from '../../shared/incident';
 import type { Answer, Boat, Incident, PlanBoat } from '../../shared/types';
 import { sea } from '../dye/sea';
@@ -77,7 +78,8 @@ function Replay({ children }: { children: string }) {
 const REASONS = {
   near: (km: number) => `The object is ${km < 10 ? km.toFixed(1) : Math.round(km)} km from the line. Under 15 km, a promise doesn’t hold.`,
   disagree: (km: number) => `The forecasts end ${km} km apart. When they differ this much, a promise doesn’t hold.`,
-  fast: (km: number) => `The current here could carry it ${km} km in three days. In water this fast, one sighting isn’t enough for a promise.`,
+  fast: (km: number, basis: Answer['basis']) =>
+    `The current here could carry it ${km} km in three days. In water this fast, ${basis === 'one sighting' ? 'one sighting' : 'the free ocean model alone'} isn’t enough for a promise.`,
 };
 
 type View = 'loading' | 'waiting' | 'offline' | 'success' | 'empty' | 'actnow' | 'notbefore' | 'nodata';
@@ -137,7 +139,7 @@ function Plate({ view, incident, list }: { view: View; incident: Incident | null
         <p className="disp say">
           Can’t promise. <span className="hour act">Act now.</span>
         </p>
-        <p className="when">{REASONS[answer.refusal!.reason](answer.refusal!.km)}</p>
+        <p className="when">{REASONS[answer.refusal!.reason](answer.refusal!.km, answer.basis)}</p>
       </>
     );
   const until = Date.parse(answer.until!);
@@ -196,6 +198,7 @@ function Sea({ incident, answer, list, view }: { incident: Incident; answer: Ans
   const [playing, setPlaying] = useState(false);
   const [coast, setCoast] = useState<Square[]>([]);
   const seen = basis(incident.sightings).newest;
+  const beyond = (answer?.distance_km ?? distance(seen, incident.place)) > 40; // forecasts were tested up to 40 km: the line stays there
   const deadline = answer?.kind === 'deadline' ? (Date.parse(answer.until!) - seenAt(incident)) / HOUR : null;
   const hours = (deadline ?? 0) > 44 || deadline === null ? 72 : 48;
   const rest = deadline ?? (answer?.kind === 'act_now' ? 24 : 72); // without a promise, the first day is what matters
@@ -258,9 +261,9 @@ function Sea({ incident, answer, list, view }: { incident: Incident; answer: Ans
   const count = answer?.paths?.along.length ?? 0;
   return (
     <figure className="stage water" ref={host}>
-      <canvas role="img" aria-label={`${count ? `${count} possible paths drawn as dye on the sea, spreading from where the object was seen.` : 'The sea around the place where the object was seen.'} The line it must not cross runs through ${incident.place.label}.`} />
+      <canvas role="img" aria-label={`${count ? `${count} possible paths drawn as dye on the sea, spreading from where the object was seen.` : 'The sea around the place where the object was seen.'} The line ${beyond ? 'is 40 km out, on the way to' : 'it must not cross runs through'} ${incident.place.label}.`} />
       <p className="linelabel" data-clear="">
-        {answer?.at_least ? `40 km toward ${incident.place.label}` : incident.place.label}
+        {beyond ? `40 km toward ${incident.place.label}` : incident.place.label}
       </p>
       {count > 0 && <Legend title={`${count} possible paths from ${answer!.source === 'miners' ? plural(answer!.miners, 'miner') : 'the free ocean model'}`} />}
       <div className="scrub" data-clear="" hidden={!count}>

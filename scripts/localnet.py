@@ -38,31 +38,43 @@ KEYS = {
 }
 
 
-def must(result, what):
-    if not result.success:
-        raise SystemExit(f"{what}: {result.message}")
-    say(what)
+def must(send, what, tries=5):
+    """The chain now and then refuses a call that follows another one closely, and takes it a block later."""
+    for left in reversed(range(tries)):
+        result = send()
+        if result.success:
+            return say(what)
+        if left:
+            time.sleep(3)
+    raise SystemExit(f"{what}: {result.message}")
 
 
 def subnet():
-    """The number of the subnet these keys own on the local chain. Creates it, and registers the miners, once."""
+    """The number of the subnet these keys own on the local chain. Creates it, and registers the miners, if needed."""
     chain = bt.Subtensor("local")
     ours = KEYS["validator"].hotkey.ss58_address
+
+    def join(netuid, there=()):
+        for who in MINERS:
+            if KEYS[who].hotkey.ss58_address not in there:
+                must(lambda who=who: chain.execute(bt.BurnedRegister(netuid=netuid), KEYS[who]), f"{who} registered")
+        return netuid
+
     for netuid in chain.subnets.all():
         netuid = getattr(netuid, "netuid", netuid)
-        if any(n.hotkey == ours and n.uid == 0 for n in chain.neurons.neurons(netuid)):
-            return netuid
+        there = {n.hotkey: n.uid for n in chain.neurons.neurons(netuid)}
+        if there.get(ours) == 0:
+            return join(netuid, there)
     if STATE.exists():  # a new chain knows nothing of the rounds on an earlier one
         STATE.rename(STATE.with_name(f"localnet-until-{now():%Y%m%dT%H%M%S}"))
     before = {getattr(s, "netuid", s) for s in chain.subnets.all()}
     rich = Keypair.create_from_uri("//Alice")
-    must(chain.execute(bt.Transfer(dest_ss58=OWNER.ss58_address, amount_tao=5000), rich), "test money sent")
-    must(chain.execute(bt.RegisterSubnet(), KEYS["validator"]), "subnet created")
+    money = bt.Transfer(dest_ss58=OWNER.ss58_address, amount_tao=5000)
+    must(lambda: chain.execute(money, rich), "test money sent")
+    must(lambda: chain.execute(bt.RegisterSubnet(), KEYS["validator"]), "subnet created", tries=1)
     netuid = ({getattr(s, "netuid", s) for s in chain.subnets.all()} - before).pop()
-    must(chain.execute(bt.StartCall(netuid=netuid), KEYS["validator"]), f"subnet {netuid} started")
-    for who in MINERS:
-        must(chain.execute(bt.BurnedRegister(netuid=netuid), KEYS[who]), f"{who} registered")
-    return netuid
+    must(lambda: chain.execute(bt.StartCall(netuid=netuid), KEYS["validator"]), f"subnet {netuid} started")
+    return join(netuid)
 
 
 def patiently(job, wait=10, tries=30):

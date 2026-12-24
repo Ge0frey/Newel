@@ -163,7 +163,7 @@ export interface Miners {
 export type AnswerKind = 'deadline' | 'act_now' | 'not_before' | 'no_data';
 
 export interface Refusal {
-  /** near: under 15 km. disagree: the forecasts end too far apart. fast: one sighting in fast water. */
+  /** near: under 15 km. disagree: the forecasts end too far apart. fast: fast water, with one sighting or no paid miner. */
   reason: 'near' | 'disagree' | 'fast';
   km: number;
 }
