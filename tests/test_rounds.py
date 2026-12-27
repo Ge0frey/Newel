@@ -235,6 +235,41 @@ def test_one_changed_byte_is_found_and_named(three_rounds):
     assert "Good" in said and "CHANGED" in said
 
 
+def test_reports_that_reach_noaa_after_the_grading_are_told_from_changed_positions(world, monkeypatch):
+    """On testnet a buoy's last reports came in after its round was graded, and moved its last hour by 1 km."""
+    slow = {}
+
+    def early(start, end):
+        """The feed at the grading: one of the drawn buoys has no report after hour 71, one misses hours 30 and 31."""
+        feed, t0 = world.feed(start, end), world.t0
+        if end - start == 80:
+            asked = [b["id"] for b in world.validator.store.all()[-1]["question"]["buoys"]]
+            km = {b: rescore.km_apart(feed[b][1:, 1:], feed[b][:-1, 1:]) for b in asked}
+            slow["end"] = max(asked, key=lambda b: km[b][-1])
+            slow["gap"] = max((b for b in asked if b != slow["end"]), key=lambda b: km[b][23 + 31])
+            hour = {b: feed[b][:, 0] - t0 for b in slow.values()}
+            feed[slow["end"]] = feed[slow["end"]][hour[slow["end"]] < 72]
+            feed[slow["gap"]] = feed[slow["gap"]][~np.isin(hour[slow["gap"]], (30, 31))]
+        return feed
+
+    monkeypatch.setattr(validator, "read_feed", early)
+    _, doc = world.play(DAYS[0])
+    code, said = check(world, doc)
+    assert code == rescore.MATCHES, said
+    assert "50 of 50 buoys where NOAA has them" in said
+    assert f"{slow['end']}: NOAA got a report after the grading. It moves hour 72 by" in said
+    assert f"{slow['gap']}: NOAA got a report after the grading. It moves hour 3" in said
+
+    for name, hour in (("end", 72), ("gap", 30), ("end", 40)):  # no missing report explains these
+        buoy = next(b for b in doc["buoys"] if b["id"] == slow[name])
+        true = buoy["positions"][hour][0]
+        buoy["positions"][hour][0] += 0.02  # 2 km
+        code, said = check(world, doc)
+        assert code == rescore.DIFFERS and "positions: 49 of 50" in said.split("does not match:")[1], said
+        assert f"NOAA now differs for {slow[name]}" in said
+        buoy["positions"][hour][0] = true
+
+
 @pytest.mark.parametrize(
     ("what", "named"),
     [

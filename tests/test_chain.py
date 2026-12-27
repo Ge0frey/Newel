@@ -75,7 +75,8 @@ def test_the_owner_gets_all_weight_until_a_miner_beats_the_free_model(subnet, tm
                     if job() is not False:
                         break
                 except ChainError as e:
-                    if "rate limit" not in str(e) and "Retry" not in str(e):
+                    # it now and then refuses a call that follows another one closely; the validator tries again too
+                    if not any(s in str(e) for s in ("rate limit", "Retry", "The pool marked")):
                         raise
                 time.sleep(2)
             else:

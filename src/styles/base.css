@@ -37,7 +37,7 @@ body, .water, .deep { --ink: var(--color-text); --muted: var(--color-text-muted)
 .btn:hover { background: var(--btn-hover); }
 .btn:active { transform: translateY(1px); }
 .btn.quiet { background: transparent; color: var(--ink); border-color: currentColor; }
-.btn.quiet:hover { background: var(--btn); color: var(--btn-ink); }
+.btn.quiet:not([disabled]):hover { background: var(--btn); color: var(--btn-ink); }
 .btn[disabled] { background: transparent; border-color: var(--color-border); color: var(--muted); cursor: not-allowed; }
 .link { background: none; border: 0; padding: 0; min-height: 28px; font-weight: 600; text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 0.18em; cursor: pointer; }
 .link:hover, a:hover { text-decoration-thickness: 3px; }

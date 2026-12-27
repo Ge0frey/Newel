@@ -32,15 +32,17 @@ jobs:
         run: pipx install -q uv==0.13.16 && uv sync -q --frozen --no-dev
       - name: Seal today
         run: |
-          days=$(find "$NEWEL_TRIAL" -name "*.json" | wc -l)
+          # A set is named after the hour its buoys start, two hours ago. GitHub may start a job hours late, after midnight.
+          today=$(date -u -d "2 hours ago" +%F)
+          days=$(find "$NEWEL_TRIAL" -name "*.json" -printf "%.10f\n" | sort -u | wc -l)
           if [ "$days" -ge 7 ]; then echo "All seven days are sealed."; exit; fi
-          if ls "$NEWEL_TRIAL/$(date -u +%F)"T*.json 2> /dev/null; then echo "Today is sealed already."; exit; fi
+          if ls "$NEWEL_TRIAL/$today"T*.json 2> /dev/null; then echo "Today is sealed already."; exit; fi
           uv run --no-sync python -m newel.trial seal
           cd sealed
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add data/trial
-          git commit -q -m "trial: seal $(date -u +%F)"
+          git commit -q -m "trial: seal $today"
           git push -q origin trial
       - name: Grade the days that are over
         run: uv run --no-sync python -m newel.trial grade | tee -a "$GITHUB_STEP_SUMMARY"

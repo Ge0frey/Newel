@@ -3,7 +3,8 @@
     python -m newel.trial seal     draws 100 buoys, forecasts them and writes data/trial/<start>.json with its SHA-256
     python -m newel.trial grade    grades every sealed day whose 72 hours are over
 
-GitHub runs both once a day: .github/workflows/trial.yml.
+GitHub runs both once a day: .github/workflows/trial.yml. A day is the date on which its buoys start, and only the first
+set sealed for a day counts.
 
 The rule was fixed before the first result. The promises pass if, for lines straight ahead at 15, 25 and 40 km:
   1. at least 85% of real arrivals came after the promised time, over all days together, and
@@ -132,11 +133,14 @@ def grade_day(path):
 
 def grade():
     sums = dict(reversed(line.split()) for line in SUMS.read_text().splitlines())
-    held, came, longer, days = 0, 0, 0, 0
+    held, came, longer, days, first = 0, 0, 0, 0, {}
     for name, digest in sorted(sums.items()):
         path = FOLDER / name
         if hashlib.sha256(path.read_bytes()).hexdigest() != digest:
             raise SystemExit(f"{name} was changed after it was sealed")
+        if first.setdefault(name[:10], name) != name:
+            print(f"{name}: a second set for {name[:10]}, so it doesn't count")
+            continue
         t0 = round(hours(json.loads(path.read_text())["start"]))
         if now().timestamp() / 3600 < t0 + 75:
             print(f"{name}: still drifting, can be graded after {iso(t0 + 75)}")

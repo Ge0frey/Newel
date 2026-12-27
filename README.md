@@ -11,12 +11,12 @@ Newel is a prototype and not for real emergencies. It is tested on buoys, not co
 ## What works
 | Part | Status | Proof |
 |---|---|---|
-| Deadline or "act now" for one object and one place | Live. Ten questions on the public site took 4 to 20 seconds. No miner can be paid before the first grading, so until 27 December the free ocean model answers alone, and the page says so. A new sighting gives a new answer, and earlier answers stay listed | [Mark an incident](https://newel.historiah.workers.dev/adrift), `newel/answer.py`, `tests/test_answer.py` |
+| Deadline or "act now" for one object and one place | Live. Ten questions on the public site took 5 to 9 seconds. As long as no miner has earned a share of the weights, the free ocean model answers alone, and the page says so. A new sighting gives a new answer, and earlier answers stay listed | [Mark an incident](https://newel.historiah.workers.dev/adrift), `newel/answer.py`, `tests/test_answer.py` |
 | Boats that can still make it, and a plan to share | Works. The sample boats are invented and labelled; you can add your own | `shared/boats.ts`, `tests/boats.test.ts` |
-| Daily sealed round on testnet | Live since 24 December 2026. The first round is graded on 27 December | [The round](https://newel.historiah.workers.dev/api/rounds/2026-12-24), `btcli query weights --netuid 773 --network test`, `newel/validator.py`, `tests/test_rounds.py` |
-| Scores and weights | Work over whole rounds on a local chain. Plain copies of one model share one payment. The first testnet weights from a graded round are due on 27 December | `newel/score.py`, `tests/test_scoring.py`, `tests/test_chain.py` |
-| Recomputing a round from public data | Works for archived days and local rounds. The first testnet round can be checked after its grading | `newel rescore`, `newel/rescore.py` |
-| Every promise, broken ones first, with a replay of the real buoy | Works. Until the first grading it shows eight archived days, labelled as such | `src/screens/Record.tsx`, `src/screens/Replay.tsx` |
+| Daily sealed round on testnet | Live since 24 December 2026. The first round was graded on 27 December | [The round](https://newel.historiah.workers.dev/api/rounds/2026-12-24), `btcli query weights --netuid 773 --network test`, `newel/validator.py`, `tests/test_rounds.py` |
+| Scores and weights | Work on testnet. In the first graded round the honest miner beat the free model by 6.1%, its copy gained 0% and the gambler lost 26.1%. Pay starts at 2% on average over seven rounds, and rounds still to come count as zero, so one good round isn't enough and all weight went to the subnet's owner. Plain copies of one model share one payment | `newel/score.py`, `tests/test_scoring.py`, `tests/test_chain.py` |
+| Recomputing a round from public data | Works for every graded round and for archived days, on any computer. The first testnet round ends with "matches the chain" | `newel rescore`, `newel/rescore.py` |
+| Every promise, broken ones first, with a replay of the real buoy | Works, with live rounds since 27 December. Eight archived days stay available, labelled as such | `src/screens/Record.tsx`, `src/screens/Replay.tsx` |
 
 ## Judging criteria
 | Criterion | What we built | Where to look |
@@ -72,6 +72,7 @@ uv sync
 ## Run
 **Check a day yourself.** No wallet and no keys:
 ```bash
+uv run newel rescore 2026-12-24      # the first live round; ends with "matches the chain"
 uv run newel rescore 2026-10-07      # an archived day; ends with "matches the site"
 ```
 
@@ -104,8 +105,8 @@ The weights test needs a local chain and is skipped without one.
 1. Open the [home page](https://newel.historiah.workers.dev): a real buoy drifts toward a line, and the promise is kept.
 2. Choose **Something is adrift**, then **Use the example**, then **Get the deadline**.
 3. Pick a boat that can make it and approve the plan. The link shows the same plan to anyone.
-4. Open **Every promise** to see the broken ones first, and replay one.
-5. Run `uv run newel rescore 2026-10-07`.
+4. Open **Every promise**, where broken ones come first, and replay one.
+5. Run `uv run newel rescore 2026-12-24`.
 
 ## Market and costs
 - **Who pays:** spill responders and harbors first, then marine insurers. This is a plan, not a result.

@@ -11,7 +11,7 @@ from pathlib import Path
 import numpy as np
 
 from . import beacon, rounds, sealed
-from .buoys import draw, read_feed
+from .buoys import draw, hourly, read_feed
 from .clock import UTC, hours, iso, now
 from .geo import to_km
 from .net import Unavailable, fetch_json
@@ -46,9 +46,37 @@ class Report:
         return DIFFERS
 
 
+def km_apart(a, b):
+    """Distance between two tracks of (hours, 2) positions, hour by hour."""
+    return np.hypot(*to_km(a[:, 0], a[:, 1], b[:, 0], b[:, 1]))
+
+
 def km_between(a, b):
-    """Largest distance between two tracks of (hours, 2) positions."""
-    return float(np.hypot(*to_km(a[:, 0], a[:, 1], b[:, 0], b[:, 1])).max())
+    """The largest of these distances."""
+    return float(km_apart(a, b).max())
+
+
+def before_late_reports(reports, t0, noted):
+    """The hours at which a published track differs from NOAA's feed only because some reports hadn't arrived yet when
+    the round was graded, or None if that isn't the reason. The validator fills a gap in a straight line, and holds the
+    last position for one hour. So for every stretch that differs, leaving out some of NOAA's reports inside it must
+    give the published track."""
+    full = hourly(reports, t0, 0, HOURS)
+    if full is None:
+        return None
+    off = np.flatnonzero(km_apart(full, noted) > SAME_KM)
+    for run in np.split(off, np.flatnonzero(np.diff(off) > 1) + 1):
+        t = reports[:, 0] - t0
+        inside = np.flatnonzero((t > run[0] - 1) & ((t < run[-1] + 1) | (run[-1] == HOURS)))
+        for i, j in ((i, j) for i in inside for j in inside[::-1] if j >= i):
+            fewer = np.delete(reports, np.s_[i : j + 1], 0)
+            then = hourly(fewer, t0, 0, HOURS)
+            if then is not None and km_apart(then, noted)[run].max() <= SAME_KM:
+                reports = fewer
+                break
+        else:
+            return None
+    return off if km_between(hourly(reports, t0, 0, HOURS), noted) <= SAME_KM else None
 
 
 def live(doc, get_file, chain, read=read_feed, random=beacon.value, out=print):
@@ -103,9 +131,17 @@ def live(doc, get_file, chain, read=read_feed, random=beacon.value, out=print):
     say.line("question", "is the one that was locked" if same else "was CHANGED after the round closed", same)
 
     noted = {b["id"]: np.array(b["positions"]) for b in doc["buoys"] if b["positions"]}
-    noaa = rounds.where_they_went(asked, read(round(hours(doc["start"])) - 4, round(hours(doc["start"])) + 76))
+    t0 = round(hours(doc["start"]))
+    feed = read(t0 - 4, t0 + 76)
+    noaa = rounds.where_they_went(asked, feed)
     moved = [b for b in noted if b not in noaa or km_between(noaa[b], noted[b]) > SAME_KM]
-    say.line("positions", f"{len(noted) - len(moved)} of {len(noted)} buoys as NOAA has them now", not moved)
+    late = {b: off for b in moved if b in noaa and (off := before_late_reports(feed[b], t0, noted[b])) is not None}
+    moved = [b for b in moved if b not in late]
+    say.line("positions", f"{len(noted) - len(moved)} of {len(noted)} buoys where NOAA has them", not moved)
+    for b, off in late.items():
+        far, when = km_between(noaa[b], noted[b]), f"hour {off[0]}" + (f" to {off[-1]}" if len(off) > 1 else "")
+        out(f"    {b}: NOAA got a report after the grading. It moves {when} by {far:.1f} km. Scored as graded.")
+        noaa[b] = noted[b]
     if moved:
         out(f"    NOAA now differs for {', '.join(moved)}. The scores below use its positions.")
 

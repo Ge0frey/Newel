@@ -88,6 +88,7 @@ function Body({ shown }: { shown: Shown }) {
   const [loaded] = useLoad(() => record(shown), [shown]);
   const all = loaded.value?.all;
   const wall = loaded.value?.wall.filter((d) => d.buoy !== drift.buoy);
+  const unbroken = loaded.value?.wall.every((d) => d.state !== 'broken');
   const count = (state: string) => all?.filter((d) => d.state === state).length ?? 0;
   const broken = useMemo(() => all?.filter((d) => d.state === 'broken').sort(bySpare), [all]);
   const apart = useMemo(
@@ -121,7 +122,8 @@ function Body({ shown }: { shown: Shown }) {
         <div className="first">
           <p className="wallnote">
             Around it are other buoys from the same day, {began.date} {began.month} {began.year},{' '}
-            {live ? 'a live round on testnet' : 'an archived test day'}. The dark squares are broken promises.
+            {live ? 'a live round on testnet' : 'an archived test day'}.{' '}
+            {unbroken ? `None broke its promise at ${drift.km} km.` : 'The dark squares are broken promises.'}
             {loaded.state === 'error' && ' They didn’t load this time.'}
           </p>
           <h1 className="disp hero">
